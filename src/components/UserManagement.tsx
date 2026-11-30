@@ -17,6 +17,8 @@ export default function UserManagement() {
   // Modals
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [resetEmailTarget, setResetEmailTarget] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   
   // Forms & State
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
@@ -72,6 +74,11 @@ export default function UserManagement() {
     }
   };
 
+  const showFeedback = (type: 'success' | 'error', message: string) => {
+    setFeedback({ type, message });
+    setTimeout(() => setFeedback(null), 4000);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
@@ -86,16 +93,16 @@ export default function UserManagement() {
           role: form.role,
           status: form.status,
         });
-        alert(t.userUpdated || 'User updated successfully.');
+        showFeedback('success', t.userUpdated || 'User updated successfully.');
       } else {
         // Create new user
         if (form.password !== form.confirmPassword) {
-          alert(t.passwordMismatch || 'Passwords do not match.');
+          showFeedback('error', t.passwordMismatch || 'Passwords do not match.');
           setSubmitting(false);
           return;
         }
         if (!form.password || form.password.length < 6) {
-          alert('Password must be at least 6 characters.');
+          showFeedback('error', 'Password must be at least 6 characters.');
           setSubmitting(false);
           return;
         }
@@ -118,13 +125,13 @@ export default function UserManagement() {
           createdAt: Date.now(),
           createdBy: user!.uid
         });
-        alert(t.userCreated || 'User created successfully.');
+        showFeedback('success', t.userCreated || 'User created successfully.');
       }
       setIsModalOpen(false);
       fetchUsers();
     } catch (error: any) {
       console.error(error);
-      alert(error.message);
+      showFeedback('error', error.message || 'Operation failed.');
     } finally {
       setSubmitting(false);
     }
@@ -134,24 +141,25 @@ export default function UserManagement() {
     if (!deletingUser) return;
     try {
       await deleteDoc(doc(db, 'users', deletingUser.uid));
-      alert(t.userDeleted || 'User deleted successfully.');
+      showFeedback('success', t.userDeleted || 'User deleted successfully.');
       setIsDeleteModalOpen(false);
       fetchUsers();
     } catch (error: any) {
       console.error(error);
-      alert(error.message);
+      showFeedback('error', error.message || 'Delete failed.');
     }
   };
 
-  const handleResetPassword = async (email: string) => {
-    if (confirm(t.resetPasswordConfirm || 'Send a password reset link?')) {
-      try {
-        await sendPasswordResetEmail(auth, email);
-        alert('Password reset link sent to ' + email);
-      } catch (error: any) {
-        console.error(error);
-        alert(error.message);
-      }
+  const handleConfirmResetPassword = async () => {
+    if (!resetEmailTarget) return;
+    const email = resetEmailTarget;
+    setResetEmailTarget(null);
+    try {
+      await sendPasswordResetEmail(auth, email);
+      showFeedback('success', `Password reset link sent to ${email}`);
+    } catch (error: any) {
+      console.error(error);
+      showFeedback('error', error.message || 'Failed to send reset link.');
     }
   };
 
@@ -218,6 +226,17 @@ export default function UserManagement() {
           <span>{t.addUser || 'Add User'}</span>
         </button>
       </div>
+
+      {feedback && (
+        <div className={`px-4 py-3 rounded-xl text-sm font-medium border flex items-center justify-between ${
+          feedback.type === 'success'
+            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+            : 'bg-rose-50 text-rose-800 border-rose-200'
+        }`}>
+          <span>{feedback.message}</span>
+          <button onClick={() => setFeedback(null)} className="ml-3 text-xs font-bold opacity-70 hover:opacity-100">✕</button>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -311,7 +330,7 @@ export default function UserManagement() {
                   </td>
                   <td className="p-4">
                     <div className="flex justify-end space-x-2">
-                      <button onClick={() => handleResetPassword(u.email)} title={t.resetPassword || 'Reset Password'} className="p-2 text-stone-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-colors">
+                      <button onClick={() => setResetEmailTarget(u.email)} title={t.resetPassword || 'Reset Password'} className="p-2 text-stone-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-colors">
                         <Key size={16} />
                       </button>
                       <button onClick={() => handleEdit(u)} title={t.editUser || 'Edit'} className="p-2 text-stone-400 hover:text-green-600 hover:bg-green-50 rounded-xl transition-colors">
@@ -489,6 +508,39 @@ export default function UserManagement() {
                   className="px-6 py-2.5 bg-red-600 text-white font-medium hover:bg-red-700 rounded-xl transition-colors"
                 >
                   {t.deleteUser || 'Delete'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reset Password Modal */}
+      {resetEmailTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl w-full max-w-md shadow-xl overflow-hidden">
+            <div className="p-6 text-center">
+              <div className="w-14 h-14 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Key size={26} />
+              </div>
+              <h3 className="text-lg font-bold text-stone-800 mb-2">{t.resetPassword || 'Reset Password'}</h3>
+              <p className="text-sm text-stone-500 mb-6">
+                {t.resetPasswordConfirm || 'Send a password reset link?'} ({resetEmailTarget})
+              </p>
+              <div className="flex justify-center space-x-3">
+                <button
+                  type="button"
+                  onClick={() => setResetEmailTarget(null)}
+                  className="px-5 py-2 text-stone-600 font-medium hover:bg-stone-100 rounded-xl transition-colors"
+                >
+                  {t.cancel || 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmResetPassword}
+                  className="px-5 py-2 bg-blue-600 text-white font-medium hover:bg-blue-700 rounded-xl transition-colors"
+                >
+                  {t.confirm || 'Confirm'}
                 </button>
               </div>
             </div>

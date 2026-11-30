@@ -1,113 +1,226 @@
-import React from 'react';
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import UserManagement from '../components/UserManagement';
 import FarmProfile from '../components/FarmProfile';
 import CategoryManagement from '../components/CategoryManagement';
-import { useAppStore } from '../store';
+import { useAppStore, AppGeneralPreferences, DEFAULT_PREFERENCES } from '../store';
 import { translations } from '../lib/translations';
-import { GeneralSettings, FarmProfileSettings, Category } from '../types';
-import { Save, AlertTriangle, Upload, X, Tags, Plus, Edit2, Trash2 } from 'lucide-react';
-import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc, getDoc, setDoc } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { Save, Upload, Tags, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { db, storage } from '../lib/firebase';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { compressImage } from '../lib/imageUtils';
+import { formatAppDate, formatAppTime } from '../lib/nepaliDateHelper';
+import { formatAppCurrency } from '../lib/formatters';
+import NepaliDate from 'nepali-datetime';
+
+type SettingsTab = 'PROFILE' | 'GENERAL' | 'CATEGORIES' | 'USERS';
 
 export default function Settings() {
-  const { language, setLanguage, user } = useAppStore();
-  const farmId = user?.farmId;
+  const { language, setLanguage, user, farmId: storeFarmId, preferences, setPreferences } = useAppStore();
+  const farmId = storeFarmId || user?.farmId || 'farm-1';
   const t = translations[language];
-  const [activeTab, setActiveTab] = useState<'PROFILE' | 'GENERAL' | 'CATEGORIES'>('PROFILE');
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<SettingsTab>('PROFILE');
 
-  
-  
-  
-  
-
-  
-
-  
-
-  
-
-  const [profile, setProfile] = useState<any>({
-    farmName: 'AgriFarm Pvt. Ltd.',
-    address: 'Kathmandu, Nepal',
-    panNumber: '',
-    email: '',
-    phone: '',
-    regNumber: '',
-  });
-
-  const [general, setGeneral] = useState<any>({
+  const [general, setGeneral] = useState<AppGeneralPreferences>({
+    ...DEFAULT_PREFERENCES,
+    ...preferences,
     language: language,
-    currency: 'Rs',
-    currencyPosition: 'START',
-    calendar: 'BS',
-    dateFormat: 'YYYY Month DD',
-    timeFormat: '12H',
-    numberFormat: 'SOUTH_ASIAN',
   });
+  const [isSavingGeneral, setIsSavingGeneral] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [generalFeedback, setGeneralFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!farmId) return;
+    let isMounted = true;
     const fetchSettings = async () => {
       try {
-        const docRef = doc(db, 'settings', farmId);
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          if (data.profile) setProfile(data.profile);
-          if (data.general) setGeneral(data.general);
+        const [settingsSnap, farmSnap] = await Promise.all([
+          getDoc(doc(db, 'settings', farmId)),
+          getDoc(doc(db, 'farms', farmId)),
+        ]);
+        if (!isMounted) return;
+
+        const farmLogoUrl = farmSnap.exists() ? farmSnap.data()?.logoUrl || '' : '';
+        if (settingsSnap.exists()) {
+          const data = settingsSnap.data();
+          if (data.general) {
+            const loaded: AppGeneralPreferences = {
+              ...DEFAULT_PREFERENCES,
+              ...data.general,
+              logoUrl: data.general.logoUrl || data.profile?.logoUrl || farmLogoUrl || '',
+            };
+            setGeneral(loaded);
+            setPreferences(loaded);
+          } else if (farmLogoUrl) {
+            setGeneral((prev) => ({ ...prev, logoUrl: farmLogoUrl }));
+          }
+        } else if (farmLogoUrl) {
+          setGeneral((prev) => ({ ...prev, logoUrl: farmLogoUrl }));
         }
       } catch (err) {
-        console.error("Failed to load settings:", err);
+        console.error('Failed to load settings:', err);
       }
     };
     fetchSettings();
-  }, [farmId]);
+    return () => {
+      isMounted = false;
+    };
+  }, [farmId, setPreferences]);
 
-  const handleProfileSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!farmId) return;
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !farmId) return;
+
+    setIsUploadingLogo(true);
+    setGeneralFeedback(null);
     try {
-      await setDoc(doc(db, 'settings', farmId), { profile, farmId }, { merge: true });
-      alert(t.userUpdated || 'Profile saved successfully!');
+      const dataUrl = await compressImage(file, 400, 400, 0.85);
+      setGeneral((prev) => ({ ...prev, logoUrl: dataUrl }));
+
+      await Promise.all([
+        setDoc(doc(db, 'farms', farmId), { logoUrl: dataUrl, updatedAt: serverTimestamp() }, { merge: true }),
+        setDoc(
+          doc(db, 'settings', farmId),
+          {
+            farmId,
+            general: { ...general, logoUrl: dataUrl },
+            profile: { logoUrl: dataUrl },
+          },
+          { merge: true }
+        ),
+      ]);
+
+      try {
+        const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
+        const storageRef = ref(storage, `farm-logos/${farmId}/${safeName}`);
+        await Promise.race([
+          uploadBytes(storageRef, file),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Storage timeout')), 4000)),
+        ]);
+        const downloadUrl = await getDownloadURL(storageRef);
+        if (downloadUrl) {
+          setGeneral((prev) => ({ ...prev, logoUrl: downloadUrl }));
+          await Promise.all([
+            setDoc(doc(db, 'farms', farmId), { logoUrl: downloadUrl, updatedAt: serverTimestamp() }, { merge: true }),
+            setDoc(
+              doc(db, 'settings', farmId),
+              {
+                farmId,
+                general: { ...general, logoUrl: downloadUrl },
+                profile: { logoUrl: downloadUrl },
+              },
+              { merge: true }
+            ),
+          ]);
+        }
+      } catch {
+        // Keep compressed dataUrl if Storage upload times out
+      }
+
+      setPreferences({ logoUrl: dataUrl });
+      setGeneralFeedback({
+        type: 'success',
+        message: language === 'ne' ? 'लोगो सफलतापूर्वक अपलोड र सेभ भयो!' : 'Logo uploaded and saved successfully!',
+      });
+      setTimeout(() => setGeneralFeedback(null), 3000);
     } catch (error: any) {
-      console.error(error);
-      alert(error.message);
+      console.error('Logo upload failed:', error);
+      setGeneralFeedback({
+        type: 'error',
+        message: error?.message || (language === 'ne' ? 'लोगो अपलोड गर्न सकिएन।' : 'Failed to upload logo.'),
+      });
+    } finally {
+      setIsUploadingLogo(false);
+      if (logoInputRef.current) logoInputRef.current.value = '';
     }
   };
 
-    const logoInputRef = React.useRef<HTMLInputElement>(null);
-  
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setGeneral({...general, logoUrl: reader.result as string});
-      };
-      reader.readAsDataURL(file);
+  const handleResetLogo = async () => {
+    setGeneral((prev) => ({ ...prev, logoUrl: '' }));
+    if (!farmId) return;
+    try {
+      await Promise.all([
+        setDoc(doc(db, 'farms', farmId), { logoUrl: '', updatedAt: serverTimestamp() }, { merge: true }),
+        setDoc(
+          doc(db, 'settings', farmId),
+          {
+            farmId,
+            general: { ...general, logoUrl: '' },
+            profile: { logoUrl: '' },
+          },
+          { merge: true }
+        ),
+      ]);
+      setPreferences({ logoUrl: '' });
+      setGeneralFeedback({
+        type: 'success',
+        message: language === 'ne' ? 'लोगो हटाइयो!' : 'Logo removed successfully!',
+      });
+      setTimeout(() => setGeneralFeedback(null), 3000);
+    } catch (err) {
+      console.error('Failed to remove logo:', err);
     }
   };
 
   const handleGeneralSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!farmId) return;
+    setIsSavingGeneral(true);
+    setGeneralFeedback(null);
     try {
-      await setDoc(doc(db, 'settings', farmId), { general, farmId }, { merge: true });
-      setLanguage(general.language);
-      alert(t.userUpdated || 'Preferences saved successfully!');
+      const cleanGeneral: AppGeneralPreferences = {
+        language: general.language || 'en',
+        currency: (general.currency || 'Rs').trim(),
+        currencyPosition: general.currencyPosition || 'START',
+        calendar: general.calendar || 'BS',
+        dateFormat: general.dateFormat || 'YYYY Month DD',
+        timeFormat: general.timeFormat || '12H',
+        numberFormat: general.numberFormat || 'SOUTH_ASIAN',
+        logoUrl: general.logoUrl || '',
+      };
+
+      await setDoc(
+        doc(db, 'settings', farmId),
+        { general: cleanGeneral, farmId },
+        { merge: true }
+      );
+
+      if (user?.uid) {
+        await setDoc(
+          doc(db, 'users', user.uid),
+          { languagePref: cleanGeneral.language },
+          { merge: true }
+        ).catch(() => {});
+      }
+
+      setPreferences(cleanGeneral);
+      setLanguage(cleanGeneral.language);
+
+      setGeneralFeedback({
+        type: 'success',
+        message:
+          cleanGeneral.language === 'ne'
+            ? 'सामान्य सेटिङहरू सफलतापूर्वक सेभ गरियो!'
+            : 'General preferences saved and applied across all tables!',
+      });
+      setTimeout(() => setGeneralFeedback(null), 3500);
     } catch (error: any) {
       console.error(error);
-      alert(error.message);
+      setGeneralFeedback({
+        type: 'error',
+        message: error?.message || 'Failed to save preferences.',
+      });
+    } finally {
+      setIsSavingGeneral(false);
     }
   };
 
-  const handleDeleteData = () => {
-    console.log('Deleting all data...');
-    setIsDeleteModalOpen(false);
-    alert('All data has been deleted.');
-  };
+  const sampleBSDate = new NepaliDate().format('YYYY MMMM DD');
+  const previewDate = formatAppDate(sampleBSDate, general.calendar, general.dateFormat);
+  const previewTime = formatAppTime('22:04', general.timeFormat);
+  const previewAmount = formatAppCurrency(125450, general);
 
   return (
     <div className="space-y-6">
@@ -115,10 +228,10 @@ export default function Settings() {
         <h1 className="text-2xl font-bold text-stone-800">{t.settings}</h1>
       </div>
 
-      <div className="flex border-b border-stone-200 space-x-6">
+      <div className="flex border-b border-stone-200 space-x-6 overflow-x-auto">
         <button
           onClick={() => setActiveTab('PROFILE')}
-          className={`pb-3 text-sm font-medium transition-colors border-b-2 ${
+          className={`pb-3 text-sm font-medium transition-colors border-b-2 whitespace-nowrap ${
             activeTab === 'PROFILE' ? 'border-green-600 text-green-700' : 'border-transparent text-stone-500 hover:text-stone-700'
           }`}
         >
@@ -126,7 +239,7 @@ export default function Settings() {
         </button>
         <button
           onClick={() => setActiveTab('GENERAL')}
-          className={`pb-3 text-sm font-medium transition-colors border-b-2 ${
+          className={`pb-3 text-sm font-medium transition-colors border-b-2 whitespace-nowrap ${
             activeTab === 'GENERAL' ? 'border-green-600 text-green-700' : 'border-transparent text-stone-500 hover:text-stone-700'
           }`}
         >
@@ -134,24 +247,23 @@ export default function Settings() {
         </button>
         <button
           onClick={() => setActiveTab('CATEGORIES')}
-          className={`pb-3 text-sm font-medium transition-colors border-b-2 flex items-center space-x-1 ${
+          className={`pb-3 text-sm font-medium transition-colors border-b-2 flex items-center space-x-1 whitespace-nowrap ${
             activeTab === 'CATEGORIES' ? 'border-green-600 text-green-700' : 'border-transparent text-stone-500 hover:text-stone-700'
           }`}
         >
           <Tags size={16} />
           <span>{t.categoryManagement || 'Categories'}</span>
         </button>
-          <button
-            onClick={() => setActiveTab('USERS')}
-            className={`px-6 py-4 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'USERS'
-                ? 'border-green-600 text-green-600'
-                : 'border-transparent text-stone-500 hover:text-stone-700 hover:border-stone-300'
-            }`}
-          >
-            {t.userManagement || 'User Management'}
-          </button>
-
+        <button
+          onClick={() => setActiveTab('USERS')}
+          className={`pb-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
+            activeTab === 'USERS'
+              ? 'border-green-600 text-green-700'
+              : 'border-transparent text-stone-500 hover:text-stone-700'
+          }`}
+        >
+          {t.userManagement || 'User Management'}
+        </button>
       </div>
 
       <div className="bg-white rounded-2xl border border-stone-200 shadow-sm p-6">
@@ -159,36 +271,69 @@ export default function Settings() {
 
         {activeTab === 'GENERAL' && (
           <div className="space-y-8">
+            {generalFeedback && (
+              <div
+                className={`p-4 rounded-xl flex items-center space-x-2 border ${
+                  generalFeedback.type === 'success'
+                    ? 'bg-green-50 border-green-200 text-green-700'
+                    : 'bg-red-50 border-red-200 text-red-700'
+                }`}
+              >
+                {generalFeedback.type === 'success' ? <CheckCircle size={20} /> : <AlertTriangle size={20} />}
+                <span className="font-medium text-sm">{generalFeedback.message}</span>
+              </div>
+            )}
+
             <form onSubmit={handleGeneralSave} className="space-y-6">
               {/* App Branding */}
-              <h2 className="text-lg font-bold text-stone-800 border-b border-stone-100 pb-2">Branding & Logo</h2>
+              <h2 className="text-lg font-bold text-stone-800 border-b border-stone-100 pb-2">
+                {language === 'ne' ? 'ब्रान्डिङ र लोगो (Branding & Logo)' : 'Branding & Logo'}
+              </h2>
               <div className="flex items-center space-x-6">
-                <div className="w-20 h-20 rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center overflow-hidden">
+                <div className="w-20 h-20 rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center overflow-hidden relative shrink-0">
                   {general.logoUrl ? (
-                    <img src={general.logoUrl} alt="Logo" className="w-full h-full object-cover" />
+                    <img src={general.logoUrl} alt="Logo" className="w-full h-full object-contain" />
                   ) : (
                     <Upload className="text-stone-400" size={24} />
+                  )}
+                  {isUploadingLogo && (
+                    <div className="absolute inset-0 bg-white/80 flex items-center justify-center">
+                      <Loader2 className="w-5 h-5 animate-spin text-green-600" />
+                    </div>
                   )}
                 </div>
                 <div className="space-x-3">
                   <input type="file" ref={logoInputRef} onChange={handleLogoUpload} accept="image/*" className="hidden" />
-                  <button type="button" onClick={() => logoInputRef.current?.click()} className="px-4 py-2 bg-stone-100 text-stone-700 rounded-lg hover:bg-stone-200 text-sm font-medium">
+                  <button
+                    type="button"
+                    disabled={isUploadingLogo}
+                    onClick={() => logoInputRef.current?.click()}
+                    className="px-4 py-2 bg-stone-100 text-stone-700 rounded-lg hover:bg-stone-200 text-sm font-medium disabled:opacity-60"
+                  >
                     {t.uploadLogo}
                   </button>
-                  <button type="button" onClick={() => setGeneral({...general, logoUrl: ''})} className="px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg text-sm font-medium">
+                  <button
+                    type="button"
+                    onClick={handleResetLogo}
+                    className="px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg text-sm font-medium"
+                  >
                     {t.resetLogo}
                   </button>
                 </div>
               </div>
 
               {/* Currency & Language */}
-              <h2 className="text-lg font-bold text-stone-800 border-b border-stone-100 pb-2 mt-8">{t.currencyFormatting} & Language</h2>
+              <h2 className="text-lg font-bold text-stone-800 border-b border-stone-100 pb-2 mt-8">
+                {t.currencyFormatting} & {language === 'ne' ? 'भाषा' : 'Language'}
+              </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div>
-                  <label className="block text-sm font-medium text-stone-700 mb-1">Language</label>
+                  <label className="block text-sm font-medium text-stone-700 mb-1">
+                    {language === 'ne' ? 'भाषा (Language)' : 'Language'}
+                  </label>
                   <select
                     value={general.language}
-                    onChange={e => setGeneral({ ...general, language: e.target.value as 'en' | 'ne' })}
+                    onChange={(e) => setGeneral({ ...general, language: e.target.value as 'en' | 'ne' })}
                     className="w-full px-4 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500"
                   >
                     <option value="en">English</option>
@@ -200,7 +345,7 @@ export default function Settings() {
                   <input
                     type="text"
                     value={general.currency}
-                    onChange={e => setGeneral({ ...general, currency: e.target.value })}
+                    onChange={(e) => setGeneral({ ...general, currency: e.target.value })}
                     className="w-full px-4 py-2 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500"
                   />
                 </div>
@@ -208,18 +353,18 @@ export default function Settings() {
                   <label className="block text-sm font-medium text-stone-700 mb-1">{t.currencyPosition}</label>
                   <select
                     value={general.currencyPosition}
-                    onChange={e => setGeneral({ ...general, currencyPosition: e.target.value as 'START' | 'END' })}
+                    onChange={(e) => setGeneral({ ...general, currencyPosition: e.target.value as 'START' | 'END' })}
                     className="w-full px-4 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500"
                   >
-                    <option value="START">{t.start} (Rs 100)</option>
-                    <option value="END">{t.end} (100 Rs)</option>
+                    <option value="START">{t.start} (Rs. 100)</option>
+                    <option value="END">{t.end} (100 Rs.)</option>
                   </select>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-stone-700 mb-1">{t.numberFormat}</label>
                   <select
                     value={general.numberFormat}
-                    onChange={e => setGeneral({ ...general, numberFormat: e.target.value as 'SOUTH_ASIAN' | 'INTERNATIONAL' })}
+                    onChange={(e) => setGeneral({ ...general, numberFormat: e.target.value as 'SOUTH_ASIAN' | 'INTERNATIONAL' })}
                     className="w-full px-4 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500"
                   >
                     <option value="SOUTH_ASIAN">{t.southAsian}</option>
@@ -235,7 +380,7 @@ export default function Settings() {
                   <label className="block text-sm font-medium text-stone-700 mb-1">{t.calendarType}</label>
                   <select
                     value={general.calendar}
-                    onChange={e => setGeneral({ ...general, calendar: e.target.value as 'BS' | 'AD' })}
+                    onChange={(e) => setGeneral({ ...general, calendar: e.target.value as 'BS' | 'AD' })}
                     className="w-full px-4 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500"
                   >
                     <option value="BS">Bikram Sambat (B.S.)</option>
@@ -246,7 +391,7 @@ export default function Settings() {
                   <label className="block text-sm font-medium text-stone-700 mb-1">{t.dateFormat}</label>
                   <select
                     value={general.dateFormat}
-                    onChange={e => setGeneral({ ...general, dateFormat: e.target.value })}
+                    onChange={(e) => setGeneral({ ...general, dateFormat: e.target.value as AppGeneralPreferences['dateFormat'] })}
                     className="w-full px-4 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500"
                   >
                     <option value="YYYY-MM-DD">YYYY-MM-DD</option>
@@ -258,85 +403,50 @@ export default function Settings() {
                   <label className="block text-sm font-medium text-stone-700 mb-1">{t.timeFormat}</label>
                   <select
                     value={general.timeFormat}
-                    onChange={e => setGeneral({ ...general, timeFormat: e.target.value as '12H' | '24H' })}
+                    onChange={(e) => setGeneral({ ...general, timeFormat: e.target.value as '12H' | '24H' })}
                     className="w-full px-4 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500"
                   >
                     <option value="12H">12-Hour (10:04 PM)</option>
                     <option value="24H">24-Hour (22:04)</option>
                   </select>
                 </div>
+
+                {/* Live Format Preview Card */}
+                <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-4 flex flex-col justify-center space-y-1.5 text-xs">
+                  <span className="font-bold text-emerald-800 uppercase tracking-wider text-[11px]">
+                    {language === 'ne' ? 'प्रिभ्यु (सबै तालिकामा देखिने ढाँचा)' : 'Live Preview (All Tables)'}
+                  </span>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-stone-700">
+                    <span>
+                      {language === 'ne' ? 'मिति' : 'Date'}: <strong className="text-stone-900">{previewDate}</strong>
+                    </span>
+                    <span>
+                      {language === 'ne' ? 'समय' : 'Time'}: <strong className="text-stone-900">{previewTime}</strong>
+                    </span>
+                    <span>
+                      {language === 'ne' ? 'रकम' : 'Amount'}: <strong className="text-stone-900">{previewAmount}</strong>
+                    </span>
+                  </div>
+                </div>
               </div>
 
               <div className="flex justify-end pt-4 border-t border-stone-100">
                 <button
                   type="submit"
-                  className="flex items-center space-x-2 px-6 py-2.5 bg-green-600 text-white font-medium hover:bg-green-700 rounded-xl transition-colors"
+                  disabled={isSavingGeneral}
+                  className="flex items-center space-x-2 px-6 py-2.5 bg-green-600 text-white font-medium hover:bg-green-700 rounded-xl transition-colors disabled:opacity-60"
                 >
-                  <Save size={18} />
-                  <span>{t.save}</span>
+                  {isSavingGeneral ? <Loader2 size={18} className="animate-spin" /> : <Save size={18} />}
+                  <span>{isSavingGeneral ? (t.saving || 'Saving...') : t.save}</span>
                 </button>
               </div>
             </form>
-
-            {/* Danger Zone */}
-            <div className="mt-12 p-6 bg-red-50 rounded-2xl border border-red-100">
-              <div className="flex items-center space-x-2 mb-2">
-                <AlertTriangle className="text-red-600" size={24} />
-                <h3 className="text-lg font-bold text-red-700">{t.dangerZone}</h3>
-              </div>
-              <p className="text-sm text-red-600 mb-6 max-w-2xl">
-                {t.deleteAllWarning}
-              </p>
-              <button
-                onClick={() => setIsDeleteModalOpen(true)}
-                className="px-6 py-2.5 bg-red-600 text-white font-medium hover:bg-red-700 rounded-xl transition-colors"
-              >
-                {t.deleteAllData}
-              </button>
-            </div>
           </div>
         )}
 
         {activeTab === 'CATEGORIES' && <CategoryManagement />}
         {activeTab === 'USERS' && <UserManagement />}
       </div>
-
-      {/* Delete Confirmation Modal */}
-      {isDeleteModalOpen && (
-        <div className="fixed inset-0 bg-stone-900/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-xl">
-            <div className="flex justify-between items-center p-6 border-b border-stone-100">
-              <h2 className="text-xl font-bold text-red-600 flex items-center space-x-2">
-                <AlertTriangle size={24} />
-                <span>Are you absolutely sure?</span>
-              </h2>
-              <button onClick={() => setIsDeleteModalOpen(false)} className="text-stone-400 hover:text-stone-600 p-1">
-                <X size={20} />
-              </button>
-            </div>
-            <div className="p-6">
-              <p className="text-stone-600 mb-6">
-                {t.deleteAllWarning}
-              </p>
-              <div className="flex justify-end space-x-3">
-                <button 
-                  onClick={() => setIsDeleteModalOpen(false)}
-                  className="px-5 py-2.5 text-stone-600 font-medium hover:bg-stone-100 rounded-xl transition-colors"
-                >
-                  {t.cancel}
-                </button>
-                <button 
-                  onClick={handleDeleteData}
-                  className="px-5 py-2.5 bg-red-600 text-white font-medium hover:bg-red-700 rounded-xl transition-colors"
-                >
-                  {t.confirmDelete}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-          </div>
+    </div>
   );
 }

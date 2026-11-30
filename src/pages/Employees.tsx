@@ -8,10 +8,12 @@ import NepaliDate from 'nepali-datetime';
 import { Plus, Trash2, UserCircle } from 'lucide-react';
 import NepaliDatePicker from '../components/NepaliDatePicker';
 import { translations } from '../lib/translations';
+import { useFormatters } from '../hooks/useFormatters';
 
 export default function Employees() {
   const { farmId, language } = useAppStore();
   const t = translations[language];
+  const { formatCurrency } = useFormatters();
 
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -84,7 +86,7 @@ export default function Employees() {
                     {emp.type === 'PERMANENT' ? t.permanent : t.dailyWage}
                   </span>
                 </td>
-                <td className="p-4 text-right font-medium">Rs. {emp.rate.toLocaleString()}</td>
+                <td className="p-4 text-right font-medium">{formatCurrency(emp.rate)}</td>
                 <td className="p-4 text-center">
                   <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700">{t.activeStatus}</span>
                 </td>

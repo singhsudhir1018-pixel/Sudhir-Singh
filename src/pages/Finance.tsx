@@ -9,6 +9,7 @@ import { translations } from '../lib/translations';
 import { sortTransactionsDesc } from '../lib/nepaliDateHelper';
 import NepaliDate from 'nepali-datetime';
 import { useFarmProfile } from '../hooks/useFarmProfile';
+import { useFormatters } from '../hooks/useFormatters';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 
@@ -19,6 +20,7 @@ export default function Finance() {
   const t = translations[language];
   const navigate = useNavigate();
   const farmProfile = useFarmProfile();
+  const { formatDate, formatCurrency } = useFormatters();
   const [previewTx, setPreviewTx] = useState<LedgerTransaction | null>(null);
   const [activeTab, setActiveTab] = useState<'ALL' | 'INCOME' | 'EXPENSE' | 'CAPITAL_INFLOW'>('ALL');
   const [printOrientation, setPrintOrientation] = useState<'auto' | 'landscape' | 'portrait'>('auto');
@@ -233,7 +235,7 @@ export default function Finance() {
         rows.push(
           [
             idx + 1,
-            tx.dateBS,
+            formatDate(tx.dateBS),
             typeLabel,
             subCat,
             party,
@@ -249,7 +251,7 @@ export default function Finance() {
         rows.push(
           [
             idx + 1,
-            tx.dateBS,
+            formatDate(tx.dateBS),
             typeLabel,
             subCat,
             party,
@@ -582,7 +584,7 @@ export default function Finance() {
             {language === 'ne' ? 'वित्तीय प्रतिवेदन तथा कारोबार विवरण' : 'Financial Report & Ledger'} — {activeTabLabel}
           </span>
           <span>
-            {language === 'ne' ? `मिति (वि.सं.): ${todayBS}` : `Date (B.S.): ${todayBS}`}
+            {language === 'ne' ? `मिति: ${formatDate(todayBS)}` : `Date: ${formatDate(todayBS)}`}
           </span>
         </div>
       </div>
@@ -593,28 +595,28 @@ export default function Finance() {
             <div className="p-2 bg-blue-100 text-blue-700 rounded-lg"><DollarSign size={20} /></div>
             <h3 className="text-stone-500 font-medium">{t.totalCapital}</h3>
           </div>
-          <p className="text-2xl font-bold text-stone-800">Rs. {totalCapital.toLocaleString()}</p>
+          <p className="text-2xl font-bold text-stone-800">{formatCurrency(totalCapital)}</p>
         </div>
         <div className="bg-white p-6 rounded-2xl border border-stone-200 shadow-sm print:shadow-none print:border-stone-300">
           <div className="flex items-center space-x-3 mb-2">
             <div className="p-2 bg-emerald-100 text-emerald-700 rounded-lg"><TrendingUp size={20} /></div>
             <h3 className="text-stone-500 font-medium">{t.totalIncome}</h3>
           </div>
-          <p className="text-2xl font-bold text-stone-800">Rs. {totalIncome.toLocaleString()}</p>
+          <p className="text-2xl font-bold text-stone-800">{formatCurrency(totalIncome)}</p>
         </div>
         <div className="bg-white p-6 rounded-2xl border border-stone-200 shadow-sm print:shadow-none print:border-stone-300">
           <div className="flex items-center space-x-3 mb-2">
             <div className="p-2 bg-rose-100 text-rose-700 rounded-lg"><TrendingDown size={20} /></div>
             <h3 className="text-stone-500 font-medium">{t.totalExpense}</h3>
           </div>
-          <p className="text-2xl font-bold text-stone-800">Rs. {totalExpense.toLocaleString()}</p>
+          <p className="text-2xl font-bold text-stone-800">{formatCurrency(totalExpense)}</p>
         </div>
         <div className="bg-white p-6 rounded-2xl border border-stone-200 shadow-sm print:shadow-none print:border-stone-300">
           <div className="flex items-center space-x-3 mb-2">
             <div className={`p-2 rounded-lg ${netProfit >= 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}><PieChart size={20} /></div>
             <h3 className="text-stone-500 font-medium">{t.netProfit}</h3>
           </div>
-          <p className={`text-2xl font-bold ${netProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>Rs. {netProfit.toLocaleString()}</p>
+          <p className={`text-2xl font-bold ${netProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{formatCurrency(netProfit)}</p>
         </div>
       </div>
 
@@ -659,7 +661,7 @@ export default function Finance() {
                 return (
                   <tr key={tx.id || idx} className="border-b border-stone-100 hover:bg-stone-50 print:border-stone-200">
                     <td className="px-2.5 py-1.5 print:px-1.5 print:py-1 w-px whitespace-nowrap text-center text-stone-600 tabular-nums">{idx + 1}</td>
-                    <td className="px-2.5 py-1.5 print:px-2 print:py-1 w-px whitespace-nowrap text-stone-600 tabular-nums">{tx.dateBS}</td>
+                    <td className="px-2.5 py-1.5 print:px-2 print:py-1 w-px whitespace-nowrap text-stone-600 tabular-nums">{formatDate(tx.dateBS)}</td>
                     <td className="px-3 py-1.5 print:px-2 print:py-1 whitespace-nowrap text-stone-800 font-medium">
                       {tx.subCategory || tx.category}
                     </td>
@@ -683,15 +685,15 @@ export default function Finance() {
                     {activeTab === 'ALL' ? (
                       <>
                         <td className="px-3 py-1.5 print:px-2 print:py-1 text-right font-semibold tabular-nums whitespace-nowrap text-rose-600">
-                          {isDebit ? `Rs. ${tx.amount.toLocaleString()}` : <span className="text-stone-300 font-normal">-</span>}
+                          {isDebit ? formatCurrency(tx.amount) : <span className="text-stone-300 font-normal">-</span>}
                         </td>
                         <td className={`px-3 py-1.5 print:px-2 print:py-1 text-right font-semibold tabular-nums whitespace-nowrap ${tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-emerald-600'}`}>
-                          {isCredit ? `Rs. ${tx.amount.toLocaleString()}` : <span className="text-stone-300 font-normal">-</span>}
+                          {isCredit ? formatCurrency(tx.amount) : <span className="text-stone-300 font-normal">-</span>}
                         </td>
                       </>
                     ) : (
                       <td className={`px-3 py-1.5 print:px-2 print:py-1 text-right font-medium tabular-nums whitespace-nowrap ${tx.type === 'INCOME' ? 'text-emerald-600' : tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-rose-600'}`}>
-                        Rs. {tx.amount.toLocaleString()}
+                        {formatCurrency(tx.amount)}
                       </td>
                     )}
                     <td className="px-2.5 py-1 text-center whitespace-nowrap print:hidden">
@@ -737,17 +739,17 @@ export default function Finance() {
                   {activeTab === 'ALL' ? (
                     <>
                       <td className="px-3 py-2 print:px-2 print:py-1 text-right text-rose-700 tabular-nums whitespace-nowrap">
-                        Rs. {filteredDebitTotal.toLocaleString()}
+                        {formatCurrency(filteredDebitTotal)}
                       </td>
                       <td className="px-3 py-2 print:px-2 print:py-1 text-right text-emerald-700 tabular-nums whitespace-nowrap">
-                        Rs. {filteredCreditTotal.toLocaleString()}
+                        {formatCurrency(filteredCreditTotal)}
                       </td>
                     </>
                   ) : (
                     <td className={`px-3 py-2 print:px-2 print:py-1 text-right tabular-nums whitespace-nowrap ${
                       activeTab === 'INCOME' ? 'text-emerald-700' : activeTab === 'EXPENSE' ? 'text-rose-700' : 'text-indigo-700'
                     }`}>
-                      Rs. {filteredAmountTotal.toLocaleString()}
+                      {formatCurrency(filteredAmountTotal)}
                     </td>
                   )}
                   <td className="px-2.5 py-2 print:hidden"></td>
@@ -824,13 +826,13 @@ export default function Finance() {
                           <span className="font-bold">
                             {language === 'ne' ? 'वित्तीय प्रतिवेदन तथा कारोबार विवरण' : 'Financial Report & Ledger'} — {activeTabLabel}
                           </span>
-                          <span>{language === 'ne' ? `मिति (वि.सं.): ${todayBS}` : `Date (B.S.): ${todayBS}`}</span>
+                          <span>{language === 'ne' ? `मिति: ${formatDate(todayBS)}` : `Date: ${formatDate(todayBS)}`}</span>
                         </div>
                       </div>
                     ) : (
                       <div className="mb-2 pb-1.5 border-b border-stone-300 flex items-center justify-between text-[11px] text-stone-600">
                         <span className="font-bold text-stone-800">{farmProfile.name || t.finance} — {activeTabLabel}</span>
-                        <span>{language === 'ne' ? `मिति (वि.सं.): ${todayBS}` : `Date (B.S.): ${todayBS}`}</span>
+                        <span>{language === 'ne' ? `मिति: ${formatDate(todayBS)}` : `Date: ${formatDate(todayBS)}`}</span>
                       </div>
                     )}
 
@@ -865,7 +867,7 @@ export default function Finance() {
                           return (
                             <tr key={tx.id || globalIdx} className="bg-white">
                               <td className="px-1.5 py-1.5 w-px whitespace-nowrap text-center text-stone-600 tabular-nums">{globalIdx + 1}</td>
-                              <td className="px-2 py-1.5 w-px whitespace-nowrap text-stone-600 tabular-nums">{tx.dateBS}</td>
+                              <td className="px-2 py-1.5 w-px whitespace-nowrap text-stone-600 tabular-nums">{formatDate(tx.dateBS)}</td>
                               <td className="px-2 py-1.5 whitespace-nowrap text-stone-800 font-medium">{tx.subCategory || tx.category}</td>
                               <td className="px-2 py-1.5 whitespace-nowrap text-stone-700">
                                 {info ? (
@@ -883,15 +885,15 @@ export default function Finance() {
                               {activeTab === 'ALL' ? (
                                 <>
                                   <td className="px-2 py-1.5 text-right font-semibold tabular-nums whitespace-nowrap text-rose-600">
-                                    {isDebit ? `Rs. ${tx.amount.toLocaleString()}` : '-'}
+                                    {isDebit ? formatCurrency(tx.amount) : '-'}
                                   </td>
                                   <td className={`px-2 py-1.5 text-right font-semibold tabular-nums whitespace-nowrap ${tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-emerald-600'}`}>
-                                    {isCredit ? `Rs. ${tx.amount.toLocaleString()}` : '-'}
+                                    {isCredit ? formatCurrency(tx.amount) : '-'}
                                   </td>
                                 </>
                               ) : (
                                 <td className={`px-2 py-1.5 text-right font-semibold tabular-nums whitespace-nowrap ${tx.type === 'INCOME' ? 'text-emerald-600' : tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-rose-600'}`}>
-                                  Rs. {tx.amount.toLocaleString()}
+                                  {formatCurrency(tx.amount)}
                                 </td>
                               )}
                             </tr>
@@ -912,17 +914,17 @@ export default function Finance() {
                             {activeTab === 'ALL' ? (
                               <>
                                 <td className="px-2 py-1.5 text-right text-rose-700 tabular-nums whitespace-nowrap">
-                                  Rs. {filteredDebitTotal.toLocaleString()}
+                                  {formatCurrency(filteredDebitTotal)}
                                 </td>
                                 <td className="px-2 py-1.5 text-right text-emerald-700 tabular-nums whitespace-nowrap">
-                                  Rs. {filteredCreditTotal.toLocaleString()}
+                                  {formatCurrency(filteredCreditTotal)}
                                 </td>
                               </>
                             ) : (
                               <td className={`px-2 py-1.5 text-right tabular-nums whitespace-nowrap ${
                                 activeTab === 'INCOME' ? 'text-emerald-700' : activeTab === 'EXPENSE' ? 'text-rose-700' : 'text-indigo-700'
                               }`}>
-                                Rs. {filteredAmountTotal.toLocaleString()}
+                                {formatCurrency(filteredAmountTotal)}
                               </td>
                             )}
                           </tr>
@@ -974,7 +976,7 @@ export default function Finance() {
               <h2 className="text-xl font-bold text-stone-800">
                 {language === 'ne' ? 'कारोबार रसिद' : 'Transaction Receipt'}
               </h2>
-              <p className="text-stone-500 text-sm">{previewTx.dateBS}</p>
+              <p className="text-stone-500 text-sm">{formatDate(previewTx.dateBS)}</p>
             </div>
             
             <div className="space-y-4">
@@ -990,7 +992,7 @@ export default function Finance() {
               </div>
               <div className="flex justify-between pb-3 border-b border-stone-100">
                 <span className="text-stone-500">Amount</span>
-                <span className="font-bold text-stone-900">Rs. {previewTx.amount.toLocaleString()}</span>
+                <span className="font-bold text-stone-900">{formatCurrency(previewTx.amount)}</span>
               </div>
               <div className="flex justify-between pb-3 border-b border-stone-100">
                 <span className="text-stone-500">Payment Account</span>

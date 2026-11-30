@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import NepaliDate from 'nepali-datetime';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useAppStore } from '../store';
+import { useFormatters } from '../hooks/useFormatters';
 
 interface NepaliDatePickerProps {
   value: string;
@@ -38,6 +39,7 @@ function parseNepaliDateValue(value?: string): NepaliDate {
 
 export default function NepaliDatePicker({ value, onChange, className = '' }: NepaliDatePickerProps) {
   const { language } = useAppStore();
+  const { formatDate } = useFormatters();
   const [isOpen, setIsOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : false
@@ -269,7 +271,7 @@ export default function NepaliDatePicker({ value, onChange, className = '' }: Ne
         onClick={() => setIsOpen(prev => !prev)}
       >
         <span className="text-stone-800 font-medium text-sm select-none truncate">
-          {value || selectedDate.format('YYYY MMMM DD')}
+          {formatDate(value || selectedDate.format('YYYY MMMM DD'))}
         </span>
         <CalendarIcon size={17} className="text-stone-400 shrink-0 ml-2" />
       </div>

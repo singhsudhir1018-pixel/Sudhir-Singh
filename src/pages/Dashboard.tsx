@@ -15,10 +15,12 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   BarChart, Bar, Legend
 } from 'recharts';
+import { useFormatters } from '../hooks/useFormatters';
 
 export default function Dashboard() {
   const { language, farmId } = useAppStore();
   const t = translations[language];
+  const { formatCurrency, formatNumber } = useFormatters();
 
   const [metrics, setMetrics] = useState({
     totalIncome: 0,
@@ -207,10 +209,10 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {[
-          { label: t.totalInvestment || 'Total Investment', value: `Rs. ${metrics.totalInvestment.toLocaleString()}`, icon: Briefcase, color: 'text-amber-600', bg: 'bg-amber-100/50', border: 'border-amber-200' },
-          { label: t.totalIncome || 'Total Income', value: `Rs. ${metrics.totalIncome.toLocaleString()}`, icon: TrendingUp, color: 'text-emerald-600', bg: 'bg-emerald-100/50', border: 'border-emerald-200' },
-          { label: t.totalExpense || 'Total Expense', value: `Rs. ${metrics.totalExpense.toLocaleString()}`, icon: TrendingDown, color: 'text-rose-600', bg: 'bg-rose-100/50', border: 'border-rose-200' },
-          { label: t.netProfit || 'Net Profit', value: `Rs. ${metrics.netProfit.toLocaleString()}`, icon: Wallet, color: metrics.netProfit >= 0 ? 'text-emerald-600' : 'text-rose-600', bg: metrics.netProfit >= 0 ? 'bg-emerald-100/50' : 'bg-rose-100/50', border: metrics.netProfit >= 0 ? 'border-emerald-200' : 'border-rose-200' },
+          { label: t.totalInvestment || 'Total Investment', value: formatCurrency(metrics.totalInvestment), icon: Briefcase, color: 'text-amber-600', bg: 'bg-amber-100/50', border: 'border-amber-200' },
+          { label: t.totalIncome || 'Total Income', value: formatCurrency(metrics.totalIncome), icon: TrendingUp, color: 'text-emerald-600', bg: 'bg-emerald-100/50', border: 'border-emerald-200' },
+          { label: t.totalExpense || 'Total Expense', value: formatCurrency(metrics.totalExpense), icon: TrendingDown, color: 'text-rose-600', bg: 'bg-rose-100/50', border: 'border-rose-200' },
+          { label: t.netProfit || 'Net Profit', value: formatCurrency(metrics.netProfit), icon: Wallet, color: metrics.netProfit >= 0 ? 'text-emerald-600' : 'text-rose-600', bg: metrics.netProfit >= 0 ? 'bg-emerald-100/50' : 'bg-rose-100/50', border: metrics.netProfit >= 0 ? 'border-emerald-200' : 'border-rose-200' },
         ].map((metric, i) => (
           <motion.div 
             custom={i}
@@ -313,7 +315,7 @@ export default function Dashboard() {
       <h3 className="text-lg font-bold text-stone-800 mt-8 mb-2 tracking-tight">Operational Overview</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {[
-          { label: t.currentAlive || 'Live Livestock', value: metrics.liveLivestock.toLocaleString(), icon: Bird, color: 'text-emerald-600', bg: 'bg-emerald-50', link: '/livestock' },
+          { label: t.currentAlive || 'Live Livestock', value: formatNumber(metrics.liveLivestock), icon: Bird, color: 'text-emerald-600', bg: 'bg-emerald-50', link: '/livestock' },
           { label: t.activeLeases || 'Active Leases', value: metrics.activeLeases, icon: MapIcon, color: 'text-indigo-600', bg: 'bg-indigo-50' },
           { label: t.activeEmployees || 'Active Employees', value: metrics.activeEmployees, icon: UserCircle, color: 'text-teal-600', bg: 'bg-teal-50' },
           { label: t.taskSummary || 'Pending Tasks', value: metrics.pendingTasks, icon: CheckSquare, color: 'text-sky-600', bg: 'bg-sky-50' },

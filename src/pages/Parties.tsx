@@ -12,6 +12,7 @@ import NepaliDate from 'nepali-datetime';
 import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { compressImage } from '../lib/imageUtils';
+import { useFormatters } from '../hooks/useFormatters';
 import { 
   Users, Briefcase, Plus, Search, Filter, Edit2, Trash2, BookOpen, 
   ArrowUpRight, ArrowDownRight, ArrowDownLeft, CheckCircle2, X, Save, TrendingUp, Upload, Loader2
@@ -20,6 +21,7 @@ import {
 export default function Parties() {
   const { language, farmId } = useAppStore();
   const t = translations[language];
+  const { formatDate, formatCurrency } = useFormatters();
   const [activeTab, setActiveTab] = useState<'PARTIES' | 'PARTNERS'>('PARTIES');
   const photoInputRef = React.useRef<HTMLInputElement>(null);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
@@ -342,7 +344,7 @@ export default function Parties() {
                       party.pendingBalance > 0 ? (
                         <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                           <ArrowDownLeft size={12} className="stroke-[2.5]" />
-                          <span>{language === 'ne' ? 'लिन बाँकी' : "You'll Get"}: Rs. {party.pendingBalance.toLocaleString()}</span>
+                          <span>{language === 'ne' ? 'लिन बाँकी' : "You'll Get"}: {formatCurrency(party.pendingBalance)}</span>
                         </span>
                       ) : party.pendingBalance === 0 ? (
                         <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-stone-100 text-stone-600 border border-stone-200">
@@ -351,14 +353,14 @@ export default function Parties() {
                         </span>
                       ) : (
                         <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                          <span>{language === 'ne' ? 'अग्रिम प्राप्त' : 'Advance'}: Rs. {Math.abs(party.pendingBalance).toLocaleString()}</span>
+                          <span>{language === 'ne' ? 'अग्रिम प्राप्त' : 'Advance'}: {formatCurrency(Math.abs(party.pendingBalance))}</span>
                         </span>
                       )
                     ) : (
                       party.pendingBalance > 0 ? (
                         <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-200">
                           <ArrowUpRight size={12} className="stroke-[2.5]" />
-                          <span>{language === 'ne' ? 'दिन बाँकी' : "You'll Give"}: Rs. {party.pendingBalance.toLocaleString()}</span>
+                          <span>{language === 'ne' ? 'दिन बाँकी' : "You'll Give"}: {formatCurrency(party.pendingBalance)}</span>
                         </span>
                       ) : party.pendingBalance === 0 ? (
                         <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-stone-100 text-stone-600 border border-stone-200">
@@ -367,7 +369,7 @@ export default function Parties() {
                         </span>
                       ) : (
                         <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                          <span>{language === 'ne' ? 'अग्रिम भुक्तान' : 'Advance Paid'}: Rs. {Math.abs(party.pendingBalance).toLocaleString()}</span>
+                          <span>{language === 'ne' ? 'अग्रिम भुक्तान' : 'Advance Paid'}: {formatCurrency(Math.abs(party.pendingBalance))}</span>
                         </span>
                       )
                     )}
@@ -400,7 +402,7 @@ export default function Parties() {
                 <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center"><Briefcase size={20} /></div>
               </div>
               <div>
-                <div className="text-3xl font-bold">Rs. {totalCapital.toLocaleString()}</div>
+                <div className="text-3xl font-bold">{formatCurrency(totalCapital)}</div>
                 <p className="text-sm text-blue-200 mt-2">{t.activePartners}: {partners.length}</p>
               </div>
             </div>
@@ -434,7 +436,7 @@ export default function Parties() {
                 <div className="grid grid-cols-2 gap-4 p-4 bg-stone-50 rounded-xl border border-stone-100">
                   <div>
                     <p className="text-xs text-stone-500 font-medium mb-1">{t.investmentAmount}</p>
-                    <p className="font-bold text-stone-900">Rs. {partner.investmentAmount.toLocaleString()}</p>
+                    <p className="font-bold text-stone-900">{formatCurrency(partner.investmentAmount)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-stone-500 font-medium mb-1">{t.profitShare}</p>
@@ -445,11 +447,11 @@ export default function Parties() {
                   </div>
                   <div>
                     <p className="text-xs text-stone-500 font-medium mb-1">{t.joiningDate}</p>
-                    <p className="font-medium text-stone-800 text-sm">{partner.joiningDateBS}</p>
+                    <p className="font-medium text-stone-800 text-sm">{formatDate(partner.joiningDateBS)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-stone-500 font-medium mb-1">{t.dividendPayable}</p>
-                    <p className="font-bold text-orange-600">Rs. {partner.dividendPayable.toLocaleString()}</p>
+                    <p className="font-bold text-orange-600">{formatCurrency(partner.dividendPayable)}</p>
                   </div>
                 </div>
                 <div className="mt-4 pt-4 border-t border-stone-100 flex items-center justify-between space-x-2">

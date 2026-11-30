@@ -13,6 +13,7 @@ import { Transaction, Category, Party, Partner, Batch, BankAccount } from '../ty
 import { sortTransactionsDesc, sortTransactionsAsc } from '../lib/nepaliDateHelper';
 import { uploadReceiptFile } from '../lib/receiptUpload';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
+import { useFormatters } from '../hooks/useFormatters';
 
 function getTxPartyDelta(tx: Pick<Transaction, 'amount' | 'paymentMethod' | 'partyBalanceEffect'>): number {
   const amt = Number(tx.amount) || 0;
@@ -28,6 +29,7 @@ export default function Transactions() {
   const location = useLocation();
   const navigate = useNavigate();
   const t = translations[language];
+  const { formatDate, formatCurrency } = useFormatters();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const billInputRef = useRef<HTMLInputElement>(null);
 
@@ -778,14 +780,14 @@ export default function Transactions() {
                 onDoubleClick={() => setPreviewTx(tx)}
               >
                 <td className="px-2.5 py-3 w-px whitespace-nowrap text-center text-stone-600 text-xs sm:text-sm">{index + 1}</td>
-                <td className="px-2.5 py-3 w-px whitespace-nowrap text-stone-600 text-xs sm:text-sm">{tx.dateBS}</td>
+                <td className="px-2.5 py-3 w-px whitespace-nowrap text-stone-600 text-xs sm:text-sm">{formatDate(tx.dateBS)}</td>
                 <td className="p-4 text-stone-800">
                   {tx.subCategory ? tx.subCategory : tx.category}
                 </td>
                 <td className="p-4 text-stone-700 min-w-[200px] max-w-md whitespace-pre-wrap break-words text-sm">
                   {tx.notes ? tx.notes : <span className="text-stone-400">-</span>}
                 </td>
-                <td className={`p-4 text-right font-medium ${tx.type === 'INCOME' ? 'text-emerald-600' : tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-rose-600'}`}>Rs. {tx.amount.toLocaleString()}</td>
+                <td className={`p-4 text-right font-medium ${tx.type === 'INCOME' ? 'text-emerald-600' : tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-rose-600'}`}>{formatCurrency(tx.amount)}</td>
                 <td className="p-4 text-center">
                   <div className="flex justify-center items-center space-x-1.5" onClick={(e) => e.stopPropagation()}>
                     {tx.receiptUrl && (
@@ -1218,7 +1220,7 @@ export default function Transactions() {
             <div className={`p-6 text-white ${previewTx.type === 'INCOME' ? 'bg-emerald-600' : 'bg-rose-600'} flex justify-between items-start`}>
               <div>
                 <span className="text-white/80 text-sm font-medium uppercase tracking-wider">{previewTx.type === 'INCOME' ? t.income : t.expense}</span>
-                <h2 className="text-3xl font-bold mt-1">Rs. {previewTx.amount.toLocaleString()}</h2>
+                <h2 className="text-3xl font-bold mt-1">{formatCurrency(previewTx.amount)}</h2>
               </div>
               <button onClick={() => setPreviewTx(null)} className="text-white/80 hover:text-white p-1">
                 <X size={24} />
@@ -1229,7 +1231,7 @@ export default function Transactions() {
               <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-sm">
                 <div>
                   <p className="text-stone-500 mb-1">{t.dateBS}</p>
-                  <p className="font-medium text-stone-900">{previewTx.dateBS}</p>
+                  <p className="font-medium text-stone-900">{formatDate(previewTx.dateBS)}</p>
                 </div>
                 <div>
                   <p className="text-stone-500 mb-1">{t.category}</p>

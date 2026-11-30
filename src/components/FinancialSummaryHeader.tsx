@@ -7,6 +7,7 @@ import { useFinancialSummary } from '../hooks/useFinancialSummary';
 import { useAppStore } from '../store';
 import { translations } from '../lib/translations';
 import CashBankBalanceCard from './CashBankBalanceCard';
+import { useFormatters } from '../hooks/useFormatters';
 
 interface Props {
   className?: string;
@@ -22,6 +23,7 @@ export default function FinancialSummaryHeader({
   const { language } = useAppStore();
   const t = translations[language];
   const summary = useFinancialSummary();
+  const { formatCurrency } = useFormatters();
 
   return (
     <div className={`relative ${className}`}>
@@ -49,7 +51,7 @@ export default function FinancialSummaryHeader({
 
           <div className="mt-1">
             <div className="text-2xl sm:text-3xl font-extrabold text-blue-950 tracking-tight">
-              Rs. {summary.toReceive.toLocaleString()}
+              {formatCurrency(summary.toReceive)}
             </div>
             <div className="flex items-center space-x-1 text-xs text-blue-700/80 mt-1 font-medium">
               <span>{summary.buyerCount}</span>
@@ -81,7 +83,7 @@ export default function FinancialSummaryHeader({
 
           <div className="mt-1">
             <div className="text-2xl sm:text-3xl font-extrabold text-rose-950 tracking-tight">
-              Rs. {summary.toPay.toLocaleString()}
+              {formatCurrency(summary.toPay)}
             </div>
             <div className="flex items-center space-x-1 text-xs text-rose-700/80 mt-1 font-medium">
               <span>{summary.supplierCount}</span>

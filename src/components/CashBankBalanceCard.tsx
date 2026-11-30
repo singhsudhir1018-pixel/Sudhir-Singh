@@ -14,6 +14,7 @@ import { useAppStore } from '../store';
 import { translations } from '../lib/translations';
 import { useOnClickOutside } from '../hooks/useOnClickOutside';
 import { Link } from 'react-router-dom';
+import { useFormatters } from '../hooks/useFormatters';
 
 interface Props {
   className?: string;
@@ -25,6 +26,7 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
   const { language } = useAppStore();
   const t = translations[language];
   const summary = useFinancialSummary();
+  const { formatCurrency } = useFormatters();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -100,13 +102,13 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
 
         <div className="mt-1">
           <div className={`${compact ? 'text-xl sm:text-2xl' : 'text-2xl sm:text-3xl'} font-extrabold text-emerald-950 tracking-tight`}>
-            Rs. {summary.totalCashBankBalance.toLocaleString()}
+            {formatCurrency(summary.totalCashBankBalance)}
           </div>
           <div className="flex items-center justify-between text-[11px] text-emerald-800/80 mt-1 font-medium">
-            <span className="truncate max-w-[160px] sm:max-w-[190px]" title={`Investment Rs. ${summary.totalInvestment.toLocaleString()} - Expense Rs. ${summary.totalExpense.toLocaleString()}`}>
+            <span className="truncate max-w-[160px] sm:max-w-[190px]" title={`Investment ${formatCurrency(summary.totalInvestment)} - Expense ${formatCurrency(summary.totalExpense)}`}>
               {language === 'ne' 
-                ? `लगानी रु. ${summary.totalInvestment.toLocaleString()} - खर्च रु. ${summary.totalExpense.toLocaleString()}`
-                : `Inv. Rs. ${summary.totalInvestment.toLocaleString()} - Exp. Rs. ${summary.totalExpense.toLocaleString()}`}
+                ? `लगानी ${formatCurrency(summary.totalInvestment)} - खर्च ${formatCurrency(summary.totalExpense)}`
+                : `Inv. ${formatCurrency(summary.totalInvestment)} - Exp. ${formatCurrency(summary.totalExpense)}`}
             </span>
             <span className="underline decoration-emerald-400/60 underline-offset-2 ml-1 shrink-0">
               {isDropdownOpen 
@@ -145,15 +147,15 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
           <div className="p-3 bg-emerald-50/70 border-b border-emerald-100 text-xs">
             <div className="flex justify-between items-center text-stone-700 font-medium mb-1">
               <span>{language === 'ne' ? 'कुल लगानी (Total Investment):' : 'Total Investment:'}</span>
-              <span className="font-bold text-emerald-800">Rs. {summary.totalInvestment.toLocaleString()}</span>
+              <span className="font-bold text-emerald-800">{formatCurrency(summary.totalInvestment)}</span>
             </div>
             <div className="flex justify-between items-center text-stone-700 font-medium mb-1.5">
               <span>{language === 'ne' ? 'कुल खर्च (Total Expense):' : 'Total Expense:'}</span>
-              <span className="font-bold text-rose-700">- Rs. {summary.totalExpense.toLocaleString()}</span>
+              <span className="font-bold text-rose-700">- {formatCurrency(summary.totalExpense)}</span>
             </div>
             <div className="border-t border-emerald-200 pt-1.5 flex justify-between items-center font-bold text-emerald-950 text-sm">
               <span>{language === 'ne' ? 'बाँकी मौज्दात (Cash & Bank):' : 'Net Cash & Bank Balance:'}</span>
-              <span className="text-emerald-700">Rs. {summary.totalCashBankBalance.toLocaleString()}</span>
+              <span className="text-emerald-700">{formatCurrency(summary.totalCashBankBalance)}</span>
             </div>
           </div>
 
@@ -164,7 +166,7 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
                 {language === 'ne' ? 'नगद' : 'Cash'}
               </span>
               <span className="font-bold text-xs text-emerald-700">
-                Rs. {summary.totalCash.toLocaleString()}
+                {formatCurrency(summary.totalCash)}
               </span>
             </div>
             <div className="bg-white p-2 rounded-xl border border-stone-200/60 shadow-xs">
@@ -172,7 +174,7 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
                 {language === 'ne' ? 'बैंक' : 'Bank'}
               </span>
               <span className="font-bold text-xs text-blue-700">
-                Rs. {summary.totalBank.toLocaleString()}
+                {formatCurrency(summary.totalBank)}
               </span>
             </div>
             <div className="bg-white p-2 rounded-xl border border-stone-200/60 shadow-xs">
@@ -180,7 +182,7 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
                 {language === 'ne' ? 'वालेट' : 'Wallet'}
               </span>
               <span className="font-bold text-xs text-indigo-700">
-                Rs. {summary.totalWallet.toLocaleString()}
+                {formatCurrency(summary.totalWallet)}
               </span>
             </div>
           </div>
@@ -217,7 +219,7 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
 
                   <div className="text-right">
                     <span className={`font-bold text-sm ${acc.currentBalance >= 0 ? 'text-stone-900' : 'text-rose-600'}`}>
-                      Rs. {(acc.currentBalance || 0).toLocaleString()}
+                      {formatCurrency(acc.currentBalance || 0)}
                     </span>
                   </div>
                 </div>
@@ -228,7 +230,7 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
           {/* Popover Footer Link */}
           <div className="p-3 bg-stone-50 border-t border-stone-100 flex items-center justify-between text-xs">
             <span className="text-stone-500">
-              {language === 'ne' ? 'कुल मौज्दात:' : 'Aggregated Total:'} <strong className="text-emerald-700">Rs. {summary.totalCashBankBalance.toLocaleString()}</strong>
+              {language === 'ne' ? 'कुल मौज्दात:' : 'Aggregated Total:'} <strong className="text-emerald-700">{formatCurrency(summary.totalCashBankBalance)}</strong>
             </span>
             <Link
               to="/accounts"

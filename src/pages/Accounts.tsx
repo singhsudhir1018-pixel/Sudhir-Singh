@@ -9,11 +9,13 @@ import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc
 import { db } from '../lib/firebase';
 import { BankAccount, Transfer, Transaction, Partner } from '../types';
 import { sortTransactionsAsc, sortTransactionsDesc } from '../lib/nepaliDateHelper';
+import { useFormatters } from '../hooks/useFormatters';
 
 export default function Accounts() {
   const { language, user } = useAppStore();
   const farmId = user?.farmId;
   const t = translations[language];
+  const { formatDate, formatNumber, formatCurrency } = useFormatters();
 
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [transfers, setTransfers] = useState<Transfer[]>([]);
@@ -310,12 +312,10 @@ export default function Accounts() {
           </div>
           <div>
             <div className="text-2xl sm:text-3xl font-extrabold text-white">
-              Rs. {remainingCashBank.toLocaleString()}
+              {formatCurrency(remainingCashBank)}
             </div>
-            <div className="text-[11px] text-emerald-200/90 mt-1 font-medium truncate" title={`Rs. ${totalInvestment.toLocaleString()} - Rs. ${totalExpense.toLocaleString()}`}>
-              {language === 'ne' 
-                ? `रु. ${totalInvestment.toLocaleString()} - रु. ${totalExpense.toLocaleString()}`
-                : `Rs. ${totalInvestment.toLocaleString()} - Rs. ${totalExpense.toLocaleString()}`}
+            <div className="text-[11px] text-emerald-200/90 mt-1 font-medium truncate" title={`${formatCurrency(totalInvestment)} - ${formatCurrency(totalExpense)}`}>
+              {`${formatCurrency(totalInvestment)} - ${formatCurrency(totalExpense)}`}
             </div>
           </div>
         </div>
@@ -337,7 +337,7 @@ export default function Accounts() {
           </div>
           <div>
             <div className="text-2xl sm:text-3xl font-bold text-stone-900">
-              Rs. {totalInvestment.toLocaleString()}
+              {formatCurrency(totalInvestment)}
             </div>
             <div className="text-[11px] text-stone-500 mt-1 font-medium">
               {partners.length} {language === 'ne' ? 'साझेदारहरू' : 'Partners'}
@@ -362,7 +362,7 @@ export default function Accounts() {
           </div>
           <div>
             <div className="text-2xl sm:text-3xl font-bold text-rose-600">
-              Rs. {totalExpense.toLocaleString()}
+              {formatCurrency(totalExpense)}
             </div>
             <div className="text-[11px] text-stone-500 mt-1 font-medium">
               {transactions.filter(t => t.type === 'EXPENSE').length} {language === 'ne' ? 'खर्च कारोबारहरू' : 'Recorded expenses'}
@@ -387,10 +387,10 @@ export default function Accounts() {
           </div>
           <div>
             <div className="text-2xl sm:text-3xl font-bold text-stone-900">
-              Rs. {totalLiquidity.toLocaleString()}
+              {formatCurrency(totalLiquidity)}
             </div>
             <div className="text-[11px] text-stone-500 mt-1 font-medium">
-              Cash: Rs. {totalCash.toLocaleString()} | Bank: Rs. {totalBank.toLocaleString()}
+              Cash: {formatCurrency(totalCash)} | Bank: {formatCurrency(totalBank)}
             </div>
           </div>
         </div>
@@ -434,7 +434,7 @@ export default function Accounts() {
               <div>
                 <p className="text-xs text-stone-500 font-medium mb-1">{t.currentBalance || 'Current Balance'}</p>
                 <p className="font-bold text-2xl text-stone-900">
-                  Rs. {getDisplayBalance(acc).toLocaleString()}
+                  {formatCurrency(getDisplayBalance(acc))}
                 </p>
               </div>
               <div className="text-stone-300 group-hover:text-green-600 transition-colors">
@@ -469,20 +469,20 @@ export default function Accounts() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
                    <div className="p-4 bg-stone-50 rounded-xl border border-stone-100">
                      <p className="text-xs text-stone-500 font-medium mb-1">{t.initialBalance || 'Opening Balance'}</p>
-                     <p className="font-bold text-stone-900 text-lg">Rs. {statementAccount.initialBalance.toLocaleString()}</p>
+                     <p className="font-bold text-stone-900 text-lg">{formatCurrency(statementAccount.initialBalance)}</p>
                    </div>
                    <div className="p-4 bg-green-50 rounded-xl border border-green-100">
                      <p className="text-xs text-green-700 font-medium mb-1">{t.inflow || 'Total Inflow'}</p>
                      <p className="font-bold text-green-700 text-lg flex items-center space-x-1">
                        <ArrowDownRight size={16} />
-                       <span>Rs. {getStatement(statementAccount).totalIn.toLocaleString()}</span>
+                       <span>{formatCurrency(getStatement(statementAccount).totalIn)}</span>
                      </p>
                    </div>
                    <div className="p-4 bg-red-50 rounded-xl border border-red-100">
                      <p className="text-xs text-red-700 font-medium mb-1">{t.outflow || 'Total Outflow'}</p>
                      <p className="font-bold text-red-700 text-lg flex items-center space-x-1">
                        <ArrowUpRight size={16} />
-                       <span>Rs. {getStatement(statementAccount).totalOut.toLocaleString()}</span>
+                       <span>{formatCurrency(getStatement(statementAccount).totalOut)}</span>
                      </p>
                    </div>
                 </div>
@@ -501,16 +501,16 @@ export default function Accounts() {
                     <tbody>
                       {getStatement(statementAccount).items.map((item, idx) => (
                         <tr key={idx} className="border-b border-stone-100 hover:bg-stone-50">
-                          <td className="px-2.5 py-2.5 w-px whitespace-nowrap text-xs sm:text-sm text-stone-500">{item.dateBS}</td>
+                          <td className="px-2.5 py-2.5 w-px whitespace-nowrap text-xs sm:text-sm text-stone-500">{formatDate(item.dateBS)}</td>
                           <td className="p-3 text-stone-800">{item.desc}</td>
                           <td className="p-3 text-right font-medium text-green-600">
-                            {item.inflow > 0 ? item.inflow.toLocaleString() : '-'}
+                            {item.inflow > 0 ? formatNumber(item.inflow) : '-'}
                           </td>
                           <td className="p-3 text-right font-medium text-red-600">
-                            {item.outflow > 0 ? item.outflow.toLocaleString() : '-'}
+                            {item.outflow > 0 ? formatNumber(item.outflow) : '-'}
                           </td>
                           <td className="p-3 text-right font-bold text-stone-900">
-                            {item.balance.toLocaleString()}
+                            {formatNumber(item.balance)}
                           </td>
                         </tr>
                       ))}
@@ -523,7 +523,7 @@ export default function Accounts() {
                         <td className="p-3 text-stone-600" colSpan={2}>Opening Balance</td>
                         <td className="p-3"></td>
                         <td className="p-3"></td>
-                        <td className="p-3 text-right text-stone-900">{statementAccount.initialBalance.toLocaleString()}</td>
+                        <td className="p-3 text-right text-stone-900">{formatNumber(statementAccount.initialBalance)}</td>
                       </tr>
                     </tbody>
                   </table>

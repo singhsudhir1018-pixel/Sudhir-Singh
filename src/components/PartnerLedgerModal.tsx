@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import NepaliDatePicker from './NepaliDatePicker';
 import { sortTransactionsDesc } from '../lib/nepaliDateHelper';
+import { useFormatters } from '../hooks/useFormatters';
 
 interface Props {
   partner: Partner;
@@ -22,6 +23,7 @@ interface Props {
 export default function PartnerLedgerModal({ partner, accounts: initialAccounts, isOpen, onClose }: Props) {
   const { farmId, language } = useAppStore();
   const t = translations[language];
+  const { formatDate, formatNumber, formatCurrency } = useFormatters();
 
   const [contributions, setContributions] = useState<PartnerContribution[]>([]);
   const [loading, setLoading] = useState(true);
@@ -348,7 +350,7 @@ export default function PartnerLedgerModal({ partner, accounts: initialAccounts,
                 <span>
                   {language === 'ne' ? 'कुल लगानी पूँजी' : 'Total Capital'}:{' '}
                   <strong className="text-emerald-700 font-bold">
-                    Rs. {(livePartner.investmentAmount || 0).toLocaleString()}
+                    {formatCurrency(livePartner.investmentAmount || 0)}
                   </strong>
                 </span>
               </p>
@@ -390,7 +392,7 @@ export default function PartnerLedgerModal({ partner, accounts: initialAccounts,
                         {contributions.length - idx}
                       </td>
                       <td className="py-3 px-2.5 w-px whitespace-nowrap text-xs sm:text-sm text-stone-800 font-medium">
-                        {c.dateBS}
+                        {formatDate(c.dateBS)}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-stone-100 text-stone-700">
@@ -404,7 +406,7 @@ export default function PartnerLedgerModal({ partner, accounts: initialAccounts,
                         {c.notes || '-'}
                       </td>
                       <td className="py-3.5 px-4 text-right font-bold text-emerald-600 whitespace-nowrap">
-                        + {c.amount.toLocaleString()}
+                        + {formatNumber(c.amount)}
                       </td>
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         <div className="inline-flex items-center space-x-1.5">
@@ -593,11 +595,11 @@ export default function PartnerLedgerModal({ partner, accounts: initialAccounts,
               <div className="bg-rose-50/60 border border-rose-100 rounded-xl p-3 text-left mb-4 text-xs space-y-1">
                 <div className="flex justify-between text-stone-600">
                   <span>{t.amount || 'Amount'}:</span>
-                  <span className="font-bold text-rose-700">Rs. {deletingContrib.amount.toLocaleString()}</span>
+                  <span className="font-bold text-rose-700">{formatCurrency(deletingContrib.amount)}</span>
                 </div>
                 <div className="flex justify-between text-stone-600">
                   <span>{t.dateBS || 'Date'}:</span>
-                  <span className="font-medium text-stone-800">{deletingContrib.dateBS}</span>
+                  <span className="font-medium text-stone-800">{formatDate(deletingContrib.dateBS)}</span>
                 </div>
                 <div className="flex justify-between text-stone-600">
                   <span>{t.paymentMethod || 'Method'}:</span>

@@ -3,21 +3,24 @@ import { useAppStore } from '../store';
 import { translations } from '../lib/translations';
 import { GalleryItem, Party } from '../types';
 import { db, storage } from '../lib/firebase';
-import { collection, onSnapshot, query, where, addDoc, deleteDoc, doc, getDocs } from 'firebase/firestore';
+import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc, getDocs } from 'firebase/firestore';
 import { ref, deleteObject } from 'firebase/storage';
-import { 
-  Plus, Search, Filter, Calendar, FileText, Image as ImageIcon, Download, 
-  Trash2, ZoomIn, ZoomOut, RotateCcw, X, UploadCloud, Camera as CameraIcon, 
-  Eye, CheckCircle2, AlertCircle, Tag, DollarSign, User, ExternalLink, RefreshCw
+import {
+  Plus, Search, FileText, Image as ImageIcon, Download,
+  Trash2, ZoomIn, ZoomOut, RotateCcw, X, UploadCloud, Camera as CameraIcon,
+  Eye, CheckCircle2, AlertCircle, ExternalLink, Edit2
 } from 'lucide-react';
 import NepaliDate from 'nepali-datetime';
 import NepaliDatePicker from '../components/NepaliDatePicker';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { uploadReceiptFile } from '../lib/receiptUpload';
+import { useFormatters } from '../hooks/useFormatters';
+import { sortTransactionsDesc } from '../lib/nepaliDateHelper';
 
 export default function GalleryReceipts() {
   const { language, farmId } = useAppStore();
   const t = translations[language];
+  const { formatDate, formatCurrency } = useFormatters();
 
   // State
   const [items, setItems] = useState<GalleryItem[]>([]);
@@ -31,10 +34,11 @@ export default function GalleryReceipts() {
 
   // Modals
   const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<GalleryItem | null>(null);
   const [previewItem, setPreviewItem] = useState<GalleryItem | null>(null);
   const [deleteConfirmItem, setDeleteConfirmItem] = useState<GalleryItem | null>(null);
 
-  // Upload Form State
+  // Upload / Edit Form State
   const [docTitle, setDocTitle] = useState('');
   const [docCategory, setDocCategory] = useState('Feed Purchase');
   const [vendorName, setVendorName] = useState('');
@@ -67,24 +71,32 @@ export default function GalleryReceipts() {
     { id: 'General Receipt', label: t.generalReceipt || 'General Receipt' },
   ];
 
+  const getCategoryLabel = (catId: string) => {
+    const found = CATEGORIES.find((c) => c.id === catId);
+    return found ? found.label : catId;
+  };
+
   // Fetch Gallery Items from Firestore
   useEffect(() => {
     if (!farmId) return;
     setLoading(true);
     const q = query(collection(db, 'gallery'), where('farmId', '==', farmId));
-    const unsub = onSnapshot(q, snap => {
-      const docsList: GalleryItem[] = [];
-      snap.forEach(docSnap => {
-        docsList.push({ id: docSnap.id, ...docSnap.data() } as GalleryItem);
-      });
-      // Sort newest first
-      docsList.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      setItems(docsList);
-      setLoading(false);
-    }, (error) => {
-      console.error("Error subscribing to gallery items:", error);
-      setLoading(false);
-    });
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const docsList: GalleryItem[] = [];
+        snap.forEach((docSnap) => {
+          docsList.push({ id: docSnap.id, ...docSnap.data() } as GalleryItem);
+        });
+        docsList.sort(sortTransactionsDesc);
+        setItems(docsList);
+        setLoading(false);
+      },
+      (error) => {
+        console.error('Error subscribing to gallery items:', error);
+        setLoading(false);
+      }
+    );
 
     return () => unsub();
   }, [farmId]);
@@ -96,16 +108,15 @@ export default function GalleryReceipts() {
       try {
         const snap = await getDocs(query(collection(db, 'parties'), where('farmId', '==', farmId)));
         const pts: Party[] = [];
-        snap.forEach(d => pts.push({ id: d.id, ...d.data() } as Party));
+        snap.forEach((d) => pts.push({ id: d.id, ...d.data() } as Party));
         setParties(pts);
       } catch (err) {
-        console.error("Error loading parties:", err);
+        console.error('Error loading parties:', err);
       }
     };
     fetchParties();
   }, [farmId]);
 
-  // Handle Drag & Drop
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(true);
@@ -133,13 +144,11 @@ export default function GalleryReceipts() {
     setSelectedFile(file);
     setErrorMessage(null);
 
-    // Auto set title if empty
     if (!docTitle) {
       const nameWithoutExt = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
       setDocTitle(nameWithoutExt.replace(/[-_]/g, ' '));
     }
 
-    // Generate local preview
     if (file.type.startsWith('image/')) {
       const reader = new FileReader();
       reader.onloadend = () => {
@@ -153,7 +162,6 @@ export default function GalleryReceipts() {
     }
   };
 
-  // Capacitor Camera Capture Integration
   const handleCameraCapture = async () => {
     try {
       const photo = await Camera.getPhoto({
@@ -164,7 +172,6 @@ export default function GalleryReceipts() {
       });
 
       if (photo && photo.dataUrl) {
-        // Convert DataUrl to File
         const fileName = `receipt_${Date.now()}.${photo.format || 'jpg'}`;
         const res = await fetch(photo.dataUrl);
         const blob = await res.blob();
@@ -178,18 +185,36 @@ export default function GalleryReceipts() {
     }
   };
 
-  // Upload File to Firebase Storage with Compressed Fallback
   const uploadToStorage = async (file: File): Promise<{ url: string; storagePath?: string }> => {
     const res = await uploadReceiptFile(farmId || 'default', file, (p) => setUploadProgress(p));
     return { url: res.url, storagePath: res.storagePath || undefined };
   };
 
-  // Submit Upload Form
+  const openAddModal = () => {
+    resetUploadModal();
+    setIsUploadOpen(true);
+  };
+
+  const openEditModal = (item: GalleryItem) => {
+    setEditingItem(item);
+    setDocTitle(item.title || '');
+    setDocCategory(item.category || 'General Receipt');
+    setVendorName(item.vendorName || '');
+    setDateBS(item.dateBS || new NepaliDate().format('YYYY MMMM DD'));
+    setAmount(item.amount ? String(item.amount) : '');
+    setNotes(item.notes || '');
+    setSelectedFile(null);
+    setFilePreview(item.fileType === 'pdf' ? 'PDF_PREVIEW' : item.fileUrl || null);
+    setUploadProgress(null);
+    setErrorMessage(null);
+    setIsUploadOpen(true);
+  };
+
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!farmId) return;
 
-    if (!selectedFile) {
+    if (!editingItem && !selectedFile) {
       setErrorMessage(language === 'ne' ? 'कृपया फाइल चयन गर्नुहोस् वा फोटो खिच्नुहोस्।' : 'Please select a file or take a photo.');
       return;
     }
@@ -200,38 +225,64 @@ export default function GalleryReceipts() {
     }
 
     setIsSubmitting(true);
-    setUploadProgress(10);
     setErrorMessage(null);
 
     try {
-      const { url, storagePath } = await uploadToStorage(selectedFile);
-      setUploadProgress(90);
+      let url = editingItem?.fileUrl || '';
+      let storagePath = editingItem?.storagePath || null;
+      let fileName = editingItem?.fileName || '';
+      let fileType = editingItem?.fileType || 'image';
+      let fileSize = editingItem?.fileSize || 0;
 
-      const isPdf = selectedFile.type === 'application/pdf' || selectedFile.name.toLowerCase().endsWith('.pdf');
-      const fileType = isPdf ? 'pdf' : 'image';
+      if (selectedFile) {
+        setUploadProgress(10);
+        const uploaded = await uploadToStorage(selectedFile);
+        setUploadProgress(90);
+        url = uploaded.url;
+        storagePath = uploaded.storagePath || null;
+        fileName = selectedFile.name;
+        const isPdf = selectedFile.type === 'application/pdf' || selectedFile.name.toLowerCase().endsWith('.pdf');
+        fileType = isPdf ? 'pdf' : 'image';
+        fileSize = selectedFile.size;
+      }
 
-      // Save metadata in Firestore 'gallery' collection
-      await addDoc(collection(db, 'gallery'), {
-        farmId,
-        title: docTitle.trim(),
-        category: docCategory,
-        vendorName: vendorName.trim(),
-        dateBS: dateBS,
-        amount: amount ? parseFloat(amount) : 0,
-        notes: notes.trim(),
-        fileUrl: url,
-        fileName: selectedFile.name,
-        fileType,
-        fileSize: selectedFile.size,
-        storagePath: storagePath || null,
-        createdAt: Date.now()
-      });
+      if (editingItem) {
+        await updateDoc(doc(db, 'gallery', editingItem.id), {
+          title: docTitle.trim(),
+          category: docCategory,
+          vendorName: vendorName.trim(),
+          dateBS,
+          amount: amount ? parseFloat(amount) : 0,
+          notes: notes.trim(),
+          fileUrl: url,
+          fileName,
+          fileType,
+          fileSize,
+          storagePath,
+        });
+      } else {
+        await addDoc(collection(db, 'gallery'), {
+          farmId,
+          title: docTitle.trim(),
+          category: docCategory,
+          vendorName: vendorName.trim(),
+          dateBS,
+          amount: amount ? parseFloat(amount) : 0,
+          notes: notes.trim(),
+          fileUrl: url,
+          fileName,
+          fileType,
+          fileSize,
+          storagePath,
+          createdAt: Date.now(),
+        });
+      }
 
       setUploadProgress(100);
       setIsSubmitting(false);
       resetUploadModal();
     } catch (err: any) {
-      console.error("Error uploading document:", err);
+      console.error('Error saving document:', err);
       setErrorMessage(err.message || t.uploadError);
       setIsSubmitting(false);
       setUploadProgress(null);
@@ -240,6 +291,7 @@ export default function GalleryReceipts() {
 
   const resetUploadModal = () => {
     setIsUploadOpen(false);
+    setEditingItem(null);
     setDocTitle('');
     setDocCategory('Feed Purchase');
     setVendorName('');
@@ -252,31 +304,27 @@ export default function GalleryReceipts() {
     setErrorMessage(null);
   };
 
-  // Delete Document
   const handleDelete = async () => {
     if (!deleteConfirmItem) return;
     try {
-      // 1. Delete from Firebase Storage if storagePath exists
       if (deleteConfirmItem.storagePath) {
         try {
           const fileRef = ref(storage, deleteConfirmItem.storagePath);
           await deleteObject(fileRef);
         } catch (storageErr) {
-          console.warn("Storage deletion warning:", storageErr);
+          console.warn('Storage deletion warning:', storageErr);
         }
       }
-      // 2. Delete from Firestore
       await deleteDoc(doc(db, 'gallery', deleteConfirmItem.id));
       setDeleteConfirmItem(null);
       if (previewItem?.id === deleteConfirmItem.id) {
         setPreviewItem(null);
       }
     } catch (err) {
-      console.error("Error deleting document:", err);
+      console.error('Error deleting document:', err);
     }
   };
 
-  // Download File Helper
   const downloadFile = (item: GalleryItem) => {
     const link = document.createElement('a');
     link.href = item.fileUrl;
@@ -287,24 +335,20 @@ export default function GalleryReceipts() {
     document.body.removeChild(link);
   };
 
-  // Filtering Logic
-  const filteredItems = items.filter(item => {
-    // Search query match
-    const matchesSearch = 
-      item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (item.vendorName && item.vendorName.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      item.category.toLowerCase().includes(searchQuery.toLowerCase());
+  const filteredItems = items.filter((item) => {
+    const q = searchQuery.toLowerCase();
+    const matchesSearch =
+      item.title.toLowerCase().includes(q) ||
+      (item.vendorName && item.vendorName.toLowerCase().includes(q)) ||
+      (item.notes && item.notes.toLowerCase().includes(q)) ||
+      item.category.toLowerCase().includes(q);
 
-    // Category match
     const matchesCategory = selectedCategory === 'ALL' || item.category === selectedCategory;
-
-    // Date match
     const matchesDate = !filterDateBS || (item.dateBS && item.dateBS.includes(filterDateBS));
 
     return matchesSearch && matchesCategory && matchesDate;
   });
 
-  // Aggregated Stats
   const totalCount = items.length;
   const totalAmount = items.reduce((sum, item) => sum + (item.amount || 0), 0);
 
@@ -345,9 +389,7 @@ export default function GalleryReceipts() {
             </span>
             <span>{t.galleryAndReceipts}</span>
           </h1>
-          <p className="text-xs text-stone-500 mt-1">
-            {t.gallerySub}
-          </p>
+          <p className="text-xs text-stone-500 mt-1">{t.gallerySub}</p>
         </div>
 
         {/* Quick Stats & Upload Button */}
@@ -359,11 +401,11 @@ export default function GalleryReceipts() {
           {totalAmount > 0 && (
             <div className="px-3.5 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl shadow-xs text-xs font-semibold">
               <span className="text-emerald-600 font-normal">{t.totalReceiptAmount}:</span>{' '}
-              रु. {totalAmount.toLocaleString()}
+              {formatCurrency(totalAmount)}
             </div>
           )}
           <button
-            onClick={() => setIsUploadOpen(true)}
+            onClick={openAddModal}
             className="flex items-center space-x-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-sm font-semibold text-sm transition-colors"
           >
             <Plus size={18} />
@@ -375,7 +417,6 @@ export default function GalleryReceipts() {
       {/* Search and Filters Bar */}
       <div className="bg-white rounded-2xl p-4 border border-stone-200 shadow-xs space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
-          {/* Search Box */}
           <div className="lg:col-span-5 relative">
             <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
             <input
@@ -392,7 +433,6 @@ export default function GalleryReceipts() {
             )}
           </div>
 
-          {/* Category Filter */}
           <div className="lg:col-span-4 relative">
             <select
               value={selectedCategory}
@@ -400,13 +440,14 @@ export default function GalleryReceipts() {
               className="w-full px-3 py-2 text-sm rounded-xl border border-stone-200 bg-white text-stone-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
             >
               <option value="ALL">📁 {t.allCategories}</option>
-              {CATEGORIES.map(cat => (
-                <option key={cat.id} value={cat.id}>{cat.label}</option>
+              {CATEGORIES.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.label}
+                </option>
               ))}
             </select>
           </div>
 
-          {/* Reset Filters / Clear */}
           <div className="lg:col-span-3 flex items-center gap-2">
             <button
               onClick={() => {
@@ -423,9 +464,9 @@ export default function GalleryReceipts() {
         </div>
       </div>
 
-      {/* Gallery Visual Grid */}
+      {/* Gallery Table Format */}
       {loading ? (
-        <div className="p-16 text-center">
+        <div className="p-16 text-center bg-white rounded-2xl border border-stone-200">
           <div className="w-10 h-10 border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin mx-auto mb-3"></div>
           <p className="text-sm text-stone-500">{language === 'ne' ? 'कागजातहरू लोड हुँदैछन्...' : 'Loading documents...'}</p>
         </div>
@@ -436,12 +477,12 @@ export default function GalleryReceipts() {
           </div>
           <h3 className="text-base font-bold text-stone-700 mb-1">{t.noReceiptsFound}</h3>
           <p className="text-xs text-stone-400 max-w-md mx-auto mb-5">
-            {language === 'ne' 
-              ? 'तपाईंले खरिद गरेका दाना, औषधि, उपकरण तथा जग्गाका कागजात र बिलहरू यहाँ सुरक्षित राख्न सक्नुहुन्छ।' 
+            {language === 'ne'
+              ? 'तपाईंले खरिद गरेका दाना, औषधि, उपकरण तथा जग्गाका कागजात र बिलहरू यहाँ सुरक्षित राख्न सक्नुहुन्छ।'
               : 'Keep all receipts, bills, purchase vouchers, and land lease papers organized and accessible.'}
           </p>
           <button
-            onClick={() => setIsUploadOpen(true)}
+            onClick={openAddModal}
             className="inline-flex items-center space-x-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold shadow-sm transition-colors"
           >
             <Plus size={16} />
@@ -449,123 +490,160 @@ export default function GalleryReceipts() {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {filteredItems.map(item => {
-            const isPdf = item.fileType === 'pdf';
+        <div className="bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs sm:text-sm [&_th]:border [&_th]:border-stone-200 [&_td]:border [&_td]:border-stone-200">
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200 text-stone-600 font-semibold">
+                  <th className="px-2.5 py-2.5 w-px whitespace-nowrap text-center">
+                    {language === 'ne' ? 'क्र.स.' : 'S.N.'}
+                  </th>
+                  <th className="px-2.5 py-2.5 w-px whitespace-nowrap">
+                    {language === 'ne' ? 'मिति' : 'Date'}
+                  </th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">
+                    {language === 'ne' ? 'सम्बन्धित वर्ग' : 'Related Category'}
+                  </th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">
+                    {language === 'ne' ? 'सम्बन्धित पार्टी/बिक्रेताको नाम' : 'Party / Vendor Name'}
+                  </th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">
+                    {language === 'ne' ? 'बिल रकम' : 'Bill Amount'}
+                  </th>
+                  <th className="px-3 py-2.5">
+                    {language === 'ne' ? 'कैफियत' : 'Remarks'}
+                  </th>
+                  <th className="px-2.5 py-2.5 text-center w-px whitespace-nowrap">
+                    {language === 'ne' ? 'बिल प्रिभिउ' : 'Bill Preview'}
+                  </th>
+                  <th className="px-2.5 py-2.5 text-center w-px whitespace-nowrap">
+                    {language === 'ne' ? 'Actions' : 'Actions'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredItems.map((item, idx) => {
+                  const isPdf = item.fileType === 'pdf';
+                  const remarksText =
+                    item.notes && item.title && item.notes !== item.title
+                      ? `${item.title} — ${item.notes}`
+                      : item.notes || item.title || '-';
 
-            return (
-              <div
-                key={item.id}
-                className="group bg-white rounded-2xl border border-stone-200 shadow-xs hover:shadow-lg transition-all duration-200 overflow-hidden flex flex-col justify-between"
-              >
-                {/* Visual Thumbnail Area */}
-                <div 
-                  onClick={() => setPreviewItem(item)}
-                  className="relative aspect-4/3 bg-stone-100 cursor-pointer overflow-hidden flex items-center justify-center"
-                >
-                  {isPdf ? (
-                    <div className="flex flex-col items-center justify-center p-6 text-stone-500 group-hover:scale-105 transition-transform duration-200">
-                      <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mb-2 shadow-xs">
-                        <FileText size={28} />
-                      </div>
-                      <span className="text-xs font-bold text-stone-600 truncate max-w-[150px]">
-                        {item.fileName}
-                      </span>
-                      <span className="text-[10px] text-rose-600 font-bold uppercase mt-0.5">PDF Document</span>
-                    </div>
-                  ) : (
-                    <img
-                      src={item.fileUrl}
-                      alt={item.title}
-                      loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                  )}
+                  return (
+                    <tr key={item.id} className="hover:bg-stone-50/70 transition-colors">
+                      {/* क्र.स. */}
+                      <td className="px-2.5 py-2 w-px whitespace-nowrap text-center text-stone-600 tabular-nums">
+                        {idx + 1}
+                      </td>
 
-                  {/* Top Badges (Category & Amount) */}
-                  <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-1 pointer-events-none">
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border shadow-xs ${getCategoryColor(item.category)}`}>
-                      {item.category}
-                    </span>
-                    {item.amount && item.amount > 0 ? (
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-stone-900/80 text-white backdrop-blur-xs shadow-xs">
-                        रु. {item.amount.toLocaleString()}
-                      </span>
-                    ) : null}
-                  </div>
+                      {/* मिति */}
+                      <td className="px-2.5 py-2 w-px whitespace-nowrap text-stone-600 tabular-nums">
+                        {formatDate(item.dateBS)}
+                      </td>
 
-                  {/* Hover Overlay */}
-                  <div className="absolute inset-0 bg-stone-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                    <span className="px-3 py-1.5 rounded-xl bg-white/90 text-stone-800 font-semibold text-xs flex items-center space-x-1 shadow-md">
-                      <Eye size={14} />
-                      <span>{t.preview}</span>
-                    </span>
-                  </div>
-                </div>
+                      {/* सम्बन्धित वर्ग */}
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <span className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md border ${getCategoryColor(item.category)}`}>
+                          {getCategoryLabel(item.category)}
+                        </span>
+                      </td>
 
-                {/* Metadata Card Footer */}
-                <div className="p-3.5 space-y-2">
-                  <div>
-                    <h3 
-                      onClick={() => setPreviewItem(item)}
-                      className="font-bold text-stone-800 text-sm truncate hover:text-emerald-600 cursor-pointer" 
-                      title={item.title}
-                    >
-                      {item.title}
-                    </h3>
-                    {item.vendorName && (
-                      <p className="text-xs text-stone-500 flex items-center space-x-1 mt-0.5 truncate">
-                        <User size={11} className="text-stone-400 shrink-0" />
-                        <span className="truncate">{item.vendorName}</span>
-                      </p>
-                    )}
-                    {item.transactionId && (
-                      <p className="text-[11px] text-emerald-700 font-medium mt-0.5 truncate">
-                        · {t.fromTransactions || 'From Transactions'}
-                      </p>
-                    )}
-                  </div>
+                      {/* सम्बन्धित पार्टी/बिक्रेताको नाम */}
+                      <td className="px-3 py-2 text-stone-800 font-medium whitespace-nowrap">
+                        {item.vendorName ? (
+                          <span>{item.vendorName}</span>
+                        ) : (
+                          <span className="text-stone-400 font-normal">-</span>
+                        )}
+                      </td>
 
-                  <div className="flex items-center justify-between pt-1 border-t border-stone-100 text-[11px] text-stone-500">
-                    <span className="flex items-center space-x-1">
-                      <Calendar size={12} className="text-stone-400" />
-                      <span>{item.dateBS}</span>
-                    </span>
+                      {/* बिल रकम */}
+                      <td className="px-3 py-2 text-right font-semibold text-stone-900 tabular-nums whitespace-nowrap">
+                        {item.amount && item.amount > 0 ? (
+                          formatCurrency(item.amount)
+                        ) : (
+                          <span className="text-stone-400 font-normal">-</span>
+                        )}
+                      </td>
 
-                    <div className="flex items-center space-x-1">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          downloadFile(item);
-                        }}
-                        className="p-1 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors"
-                        title={t.download}
-                      >
-                        <Download size={14} />
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteConfirmItem(item);
-                        }}
-                        className="p-1 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 transition-colors"
-                        title={t.delete}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                      {/* कैफियत */}
+                      <td className="px-3 py-2 text-stone-600 min-w-[160px] max-w-xs">
+                        <div className="truncate" title={remarksText}>
+                          {remarksText}
+                        </div>
+                        {item.transactionId && (
+                          <span className="inline-block text-[10px] text-emerald-700 font-medium">
+                            · {t.fromTransactions || 'From Transactions'}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* बिल प्रिभिउ (Small Thumbnail — Click for Large Lightbox Preview) */}
+                      <td className="px-2.5 py-1.5 text-center w-px whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewItem(item)}
+                          title={language === 'ne' ? 'ठुलो आकारमा हेर्न क्लिक गर्नुहोस्' : 'Click to view large preview'}
+                          className="inline-flex items-center justify-center rounded-lg overflow-hidden border border-stone-200 hover:border-emerald-500 hover:ring-2 hover:ring-emerald-500/20 transition-all bg-stone-50"
+                        >
+                          {isPdf ? (
+                            <div className="w-11 h-11 bg-rose-50 text-rose-600 flex flex-col items-center justify-center">
+                              <FileText size={16} />
+                              <span className="text-[9px] font-bold leading-none mt-0.5">PDF</span>
+                            </div>
+                          ) : (
+                            <img
+                              src={item.fileUrl}
+                              alt={item.title}
+                              loading="lazy"
+                              className="w-11 h-11 object-cover"
+                            />
+                          )}
+                        </button>
+                      </td>
+
+                      {/* Actions: Eye, Edit, Delete */}
+                      <td className="px-2.5 py-2 text-center w-px whitespace-nowrap">
+                        <div className="inline-flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewItem(item)}
+                            className="p-1.5 rounded-lg text-stone-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors"
+                            title={t.preview || (language === 'ne' ? 'प्रिभिउ हेर्नुहोस्' : 'Preview')}
+                          >
+                            <Eye size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            className="p-1.5 rounded-lg text-stone-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                            title={t.edit || (language === 'ne' ? 'सम्पादन गर्नुहोस्' : 'Edit')}
+                          >
+                            <Edit2 size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteConfirmItem(item)}
+                            className="p-1.5 rounded-lg text-stone-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            title={t.delete || (language === 'ne' ? 'मेटाउनुहोस्' : 'Delete')}
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
-      {/* UPLOAD BILL / RECEIPT MODAL */}
+      {/* UPLOAD / EDIT BILL / RECEIPT MODAL */}
       {isUploadOpen && (
         <div className="fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div 
+          <div
             className="bg-white rounded-2xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto shadow-2xl border border-stone-100 my-auto animate-in fade-in zoom-in-95 duration-200"
             onClick={(e) => e.stopPropagation()}
           >
@@ -573,12 +651,20 @@ export default function GalleryReceipts() {
             <div className="flex items-center justify-between px-6 py-4 border-b border-stone-100 bg-stone-50/70">
               <div className="flex items-center space-x-2.5">
                 <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl">
-                  <UploadCloud size={20} />
+                  {editingItem ? <Edit2 size={20} /> : <UploadCloud size={20} />}
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-stone-800">{t.uploadBillReceipt}</h2>
+                  <h2 className="text-lg font-bold text-stone-800">
+                    {editingItem
+                      ? language === 'ne'
+                        ? 'बिल / कागजात सम्पादन गर्नुहोस्'
+                        : 'Edit Bill / Receipt'
+                      : t.uploadBillReceipt}
+                  </h2>
                   <p className="text-xs text-stone-500">
-                    {language === 'ne' ? 'कागजात, बिल वा रसिद सुरक्षित भण्डारण गर्नुहोस्' : 'Attach farm bills, vouchers and contracts to database'}
+                    {language === 'ne'
+                      ? 'कागजात, बिल वा रसिद सुरक्षित भण्डारण गर्नुहोस्'
+                      : 'Attach farm bills, vouchers and contracts to database'}
                   </p>
                 </div>
               </div>
@@ -591,7 +677,6 @@ export default function GalleryReceipts() {
               </button>
             </div>
 
-            {/* Error Message Alert */}
             {errorMessage && (
               <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 rounded-xl flex items-center space-x-2 text-red-700 text-xs">
                 <AlertCircle size={16} className="shrink-0" />
@@ -599,15 +684,14 @@ export default function GalleryReceipts() {
               </div>
             )}
 
-            {/* Upload Form */}
             <form onSubmit={handleUploadSubmit} className="p-6 space-y-4">
               {/* File Dropzone & Camera Option */}
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-                  {t.fileUploadDropzone} <span className="text-red-500">*</span>
+                  {t.fileUploadDropzone} {!editingItem && <span className="text-red-500">*</span>}
                 </label>
 
-                {!selectedFile ? (
+                {!selectedFile && !filePreview ? (
                   <div
                     onDragOver={handleDragOver}
                     onDragLeave={handleDragLeave}
@@ -670,8 +754,16 @@ export default function GalleryReceipts() {
                       )}
 
                       <div className="overflow-hidden">
-                        <p className="text-xs font-bold text-stone-800 truncate">{selectedFile.name}</p>
-                        <p className="text-[11px] text-stone-500">{formatFileSize(selectedFile.size)}</p>
+                        <p className="text-xs font-bold text-stone-800 truncate">
+                          {selectedFile ? selectedFile.name : editingItem?.fileName || docTitle}
+                        </p>
+                        {selectedFile ? (
+                          <p className="text-[11px] text-stone-500">{formatFileSize(selectedFile.size)}</p>
+                        ) : (
+                          <p className="text-[11px] text-emerald-700">
+                            {language === 'ne' ? 'अहिलेको फाइल सुरक्षित छ (परिवर्तन गर्न X थिच्नुहोस्)' : 'Current file attached'}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -715,8 +807,10 @@ export default function GalleryReceipts() {
                     onChange={(e) => setDocCategory(e.target.value)}
                     className="w-full px-3 py-2 text-sm rounded-xl border border-stone-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                   >
-                    {CATEGORIES.map(cat => (
-                      <option key={cat.id} value={cat.id}>{cat.label}</option>
+                    {CATEGORIES.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -734,7 +828,7 @@ export default function GalleryReceipts() {
                     className="w-full px-3 py-2 text-sm rounded-xl border border-stone-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                   />
                   <datalist id="parties-list">
-                    {parties.map(p => (
+                    {parties.map((p) => (
                       <option key={p.id} value={p.name} />
                     ))}
                   </datalist>
@@ -744,19 +838,12 @@ export default function GalleryReceipts() {
               {/* B.S. Date & Amount */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-                    {t.dateBS}
-                  </label>
-                  <NepaliDatePicker
-                    value={dateBS}
-                    onChange={(val) => setDateBS(val)}
-                  />
+                  <label className="block text-xs font-semibold text-stone-700 mb-1.5">{t.dateBS}</label>
+                  <NepaliDatePicker value={dateBS} onChange={(val) => setDateBS(val)} />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-                    {t.documentAmount}
-                  </label>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1.5">{t.documentAmount}</label>
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400 text-xs font-bold">रु.</span>
                     <input
@@ -773,9 +860,7 @@ export default function GalleryReceipts() {
 
               {/* Notes */}
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-                  {t.remarksNotes}
-                </label>
+                <label className="block text-xs font-semibold text-stone-700 mb-1.5">{t.remarksNotes}</label>
                 <textarea
                   rows={2}
                   value={notes}
@@ -793,7 +878,7 @@ export default function GalleryReceipts() {
                     <span>{uploadProgress}%</span>
                   </div>
                   <div className="w-full h-2 bg-stone-100 rounded-full overflow-hidden">
-                    <div 
+                    <div
                       className="h-full bg-emerald-600 transition-all duration-300"
                       style={{ width: `${uploadProgress}%` }}
                     />
@@ -813,13 +898,13 @@ export default function GalleryReceipts() {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting || !selectedFile}
+                  disabled={isSubmitting || (!editingItem && !selectedFile)}
                   className="flex items-center space-x-2 px-6 py-2 bg-emerald-600 text-white font-semibold hover:bg-emerald-700 active:scale-98 rounded-xl shadow-md shadow-emerald-600/20 text-sm transition-all disabled:opacity-50"
                 >
                   {isSubmitting ? (
                     <>
                       <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                      <span>{t.saving || 'Uploading...'}</span>
+                      <span>{t.saving || 'Saving...'}</span>
                     </>
                   ) : (
                     <>
@@ -837,43 +922,43 @@ export default function GalleryReceipts() {
       {/* FULLSCREEN PREVIEW LIGHTBOX MODAL */}
       {previewItem && (
         <div className="fixed inset-0 z-50 bg-stone-950/90 backdrop-blur-md flex flex-col p-4">
-          {/* Lightbox Header Bar */}
           <div className="flex items-center justify-between text-white pb-3 border-b border-stone-800 shrink-0">
             <div className="flex items-center space-x-3">
               <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-md border ${getCategoryColor(previewItem.category)}`}>
-                {previewItem.category}
+                {getCategoryLabel(previewItem.category)}
               </span>
               <div>
                 <h2 className="text-base font-bold text-white leading-tight">{previewItem.title}</h2>
                 <div className="flex items-center space-x-3 text-xs text-stone-400 mt-0.5">
-                  <span>{previewItem.dateBS}</span>
+                  <span>{formatDate(previewItem.dateBS)}</span>
                   {previewItem.vendorName && <span>• {previewItem.vendorName}</span>}
-                  {previewItem.amount ? <span>• रु. {previewItem.amount.toLocaleString()}</span> : null}
+                  {previewItem.amount ? <span>• {formatCurrency(previewItem.amount)}</span> : null}
                 </div>
               </div>
             </div>
 
-            {/* Controls */}
             <div className="flex items-center space-x-2">
-              {/* Zoom In/Out for images */}
               {previewItem.fileType !== 'pdf' && (
                 <>
                   <button
-                    onClick={() => setZoomLevel(prev => Math.min(prev + 0.25, 3))}
+                    onClick={() => setZoomLevel((prev) => Math.min(prev + 0.25, 3))}
                     className="p-2 rounded-xl bg-stone-800 text-stone-200 hover:text-white hover:bg-stone-700 transition-colors"
                     title={t.zoomIn}
                   >
                     <ZoomIn size={18} />
                   </button>
                   <button
-                    onClick={() => setZoomLevel(prev => Math.max(prev - 0.25, 0.5))}
+                    onClick={() => setZoomLevel((prev) => Math.max(prev - 0.25, 0.5))}
                     className="p-2 rounded-xl bg-stone-800 text-stone-200 hover:text-white hover:bg-stone-700 transition-colors"
                     title={t.zoomOut}
                   >
                     <ZoomOut size={18} />
                   </button>
                   <button
-                    onClick={() => { setZoomLevel(1); setRotation(0); }}
+                    onClick={() => {
+                      setZoomLevel(1);
+                      setRotation(0);
+                    }}
                     className="p-2 rounded-xl bg-stone-800 text-stone-200 hover:text-white hover:bg-stone-700 transition-colors"
                     title={t.resetZoom}
                   >
@@ -882,7 +967,6 @@ export default function GalleryReceipts() {
                 </>
               )}
 
-              {/* Download */}
               <button
                 onClick={() => downloadFile(previewItem)}
                 className="p-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
@@ -891,7 +975,6 @@ export default function GalleryReceipts() {
                 <Download size={18} />
               </button>
 
-              {/* Delete */}
               <button
                 onClick={() => setDeleteConfirmItem(previewItem)}
                 className="p-2 rounded-xl bg-red-600/80 hover:bg-red-600 text-white transition-colors"
@@ -900,7 +983,6 @@ export default function GalleryReceipts() {
                 <Trash2 size={18} />
               </button>
 
-              {/* Close */}
               <button
                 onClick={() => {
                   setPreviewItem(null);
@@ -914,7 +996,6 @@ export default function GalleryReceipts() {
             </div>
           </div>
 
-          {/* Lightbox Content Viewer */}
           <div className="flex-1 overflow-auto flex items-center justify-center p-4">
             {previewItem.fileType === 'pdf' ? (
               <div className="w-full max-w-4xl h-full bg-white rounded-2xl overflow-hidden flex flex-col shadow-2xl">
@@ -924,7 +1005,7 @@ export default function GalleryReceipts() {
                   </div>
                   <h3 className="text-lg font-bold text-stone-800 mb-1">{previewItem.fileName}</h3>
                   <p className="text-xs text-stone-500 mb-6">
-                    {formatFileSize(previewItem.fileSize)} • {previewItem.category}
+                    {formatFileSize(previewItem.fileSize)} • {getCategoryLabel(previewItem.category)}
                   </p>
                   <div className="flex items-center space-x-3">
                     <a
@@ -961,7 +1042,6 @@ export default function GalleryReceipts() {
             )}
           </div>
 
-          {/* Lightbox Footer Details */}
           {previewItem.notes && (
             <div className="shrink-0 max-w-xl mx-auto bg-stone-900/80 text-stone-300 text-xs px-4 py-2 rounded-xl border border-stone-800 backdrop-blur-sm text-center">
               <span className="font-semibold text-stone-400">{t.remarksNotes}:</span> {previewItem.notes}

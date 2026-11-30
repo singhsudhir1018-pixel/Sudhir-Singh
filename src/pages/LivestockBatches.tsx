@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import NepaliDate from 'nepali-datetime';
 import NepaliDatePicker from '../components/NepaliDatePicker';
+import { useFormatters } from '../hooks/useFormatters';
 import {
   Bird,
   Fish,
@@ -48,6 +49,7 @@ interface SpeciesMeta {
 export default function LivestockBatches() {
   const { language, farmId } = useAppStore();
   const t = translations[language];
+  const { formatDate, formatNumber, formatCurrency } = useFormatters();
 
   const SPECIES_LIST: SpeciesMeta[] = useMemo(
     () => [
@@ -1115,35 +1117,35 @@ export default function LivestockBatches() {
                         <div className="font-medium text-stone-700">{getSupplierDisplay(b)}</div>
                         {b.unitPrice ? (
                           <div className="text-xs text-stone-400 tabular-nums">
-                            @ Rs. {b.unitPrice.toLocaleString()}
+                            @ {formatCurrency(b.unitPrice)}
                           </div>
                         ) : null}
                       </td>
                       <td className="py-3 px-3 w-px whitespace-nowrap text-xs text-stone-600 tabular-nums">
-                        {b.startDateBS}
+                        {formatDate(b.startDateBS)}
                       </td>
                       <td className="py-3 px-3 text-right font-semibold text-stone-800 tabular-nums">
-                        {(Number(b.initialCount) || 0).toLocaleString()}
+                        {formatNumber(b.initialCount || 0)}
                       </td>
                       <td className="py-3 px-3 text-right font-medium text-sky-700 tabular-nums">
-                        {(Number(b.addedCount) || 0).toLocaleString()}
+                        {formatNumber(b.addedCount || 0)}
                       </td>
                       <td className="py-3 px-3 text-right tabular-nums">
-                        <div className="font-bold text-rose-600">{(Number(b.deadCount) || 0).toLocaleString()}</div>
+                        <div className="font-bold text-rose-600">{formatNumber(b.deadCount || 0)}</div>
                         <div className="text-[11px] text-stone-400">{mortPct}%</div>
                       </td>
                       <td className="py-3 px-3 text-right font-semibold text-indigo-700 tabular-nums">
-                        {(Number(b.soldCount) || 0).toLocaleString()}
+                        {formatNumber(b.soldCount || 0)}
                       </td>
                       <td className="py-3 px-3 text-right tabular-nums">
-                        <span className="font-extrabold text-base text-emerald-700">{alive.toLocaleString()}</span>
+                        <span className="font-extrabold text-base text-emerald-700">{formatNumber(alive)}</span>
                       </td>
                       <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
                         <div className="text-xs text-rose-600">
-                          {language === 'ne' ? 'खर्च' : 'Exp'}: Rs. {fin.totalExpense.toLocaleString()}
+                          {language === 'ne' ? 'खर्च' : 'Exp'}: {formatCurrency(fin.totalExpense)}
                         </div>
                         <div className="text-xs text-emerald-700 font-semibold">
-                          {language === 'ne' ? 'आम्दानी' : 'Inc'}: Rs. {fin.totalIncome.toLocaleString()}
+                          {language === 'ne' ? 'आम्दानी' : 'Inc'}: {formatCurrency(fin.totalIncome)}
                         </div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
@@ -1795,7 +1797,7 @@ export default function LivestockBatches() {
                 <h2 className="text-lg font-bold text-stone-800">{activeHistoryBatch.batchName}</h2>
                 <p className="text-xs text-stone-500 mt-0.5">
                   {getSpeciesLabel(activeHistoryBatch.species)} · {t.purchasedFromSupplier || 'Supplier'}:{' '}
-                  {getSupplierDisplay(activeHistoryBatch)} · {activeHistoryBatch.startDateBS}
+                  {getSupplierDisplay(activeHistoryBatch)} · {formatDate(activeHistoryBatch.startDateBS)}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1926,7 +1928,7 @@ export default function LivestockBatches() {
                       <tbody>
                         {activeHistoryLogs.map((l) => (
                           <tr key={l.id}>
-                            <td className="py-2 px-3 w-px whitespace-nowrap tabular-nums text-stone-600">{l.dateBS}</td>
+                            <td className="py-2 px-3 w-px whitespace-nowrap tabular-nums text-stone-600">{formatDate(l.dateBS)}</td>
                             <td className="py-2 px-3 font-semibold">
                               {l.eventType === 'INITIAL'
                                 ? language === 'ne'
@@ -1948,7 +1950,7 @@ export default function LivestockBatches() {
                               {l.eventType === 'MORTALITY' || l.eventType === 'SALE' ? `-${l.quantity}` : `+${l.quantity}`}
                             </td>
                             <td className="py-2 px-3 text-right tabular-nums">
-                              {l.amount ? `Rs. ${l.amount.toLocaleString()}` : '-'}
+                              {l.amount ? formatCurrency(l.amount) : '-'}
                             </td>
                             <td className="py-2 px-3 text-stone-600">
                               {l.partyName ? `${l.partyName}${l.notes ? ' · ' : ''}` : ''}

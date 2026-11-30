@@ -10,10 +10,12 @@ import { Plus, Trash2, Map, FileText, Edit2, Upload, Loader2, Eye, X } from 'luc
 import NepaliDatePicker from '../components/NepaliDatePicker';
 import { translations } from '../lib/translations';
 import { compressImage } from '../lib/imageUtils';
+import { useFormatters } from '../hooks/useFormatters';
 
 export default function Leases() {
   const { farmId, language } = useAppStore();
   const t = translations[language];
+  const { formatDate, formatCurrency } = useFormatters();
   
   const [leases, setLeases] = useState<Lease[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -158,7 +160,7 @@ export default function Leases() {
                     {lease.lessorName}
                   </td>
                   <td className="py-3 px-2.5 w-px whitespace-nowrap text-xs sm:text-sm text-stone-800">
-                    {lease.startDateBS} - {lease.endDateBS}
+                    {formatDate(lease.startDateBS)}{lease.endDateBS ? ` - ${formatDate(lease.endDateBS)}` : ''}
                   </td>
                   <td className="py-3 px-4 text-center">
                     {lease.documentUrl ? (
@@ -170,7 +172,7 @@ export default function Leases() {
                     )}
                   </td>
                   <td className="py-3 px-4 text-sm font-bold text-stone-900">
-                    Rs. {lease.totalAmount.toLocaleString()}
+                    {formatCurrency(lease.totalAmount)}
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex justify-end space-x-2">

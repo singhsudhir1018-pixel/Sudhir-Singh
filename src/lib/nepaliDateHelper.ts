@@ -316,3 +316,117 @@ export function sortTransactionsAsc<T extends { dateBS?: any; createdAt?: any }>
   const timeB = safeGetCreatedAtMs(b?.createdAt);
   return timeA - timeB; // earlier recorded first
 }
+
+const BS_MONTH_NAMES_EN = [
+  'Baisakh',
+  'Jestha',
+  'Asaar',
+  'Shrawan',
+  'Bhadra',
+  'Ashwin',
+  'Kartik',
+  'Mangsir',
+  'Poush',
+  'Magh',
+  'Falgun',
+  'Chaitra',
+];
+
+const AD_MONTH_NAMES_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+const pad2 = (n: number): string => String(n).padStart(2, '0');
+
+/**
+ * Extracts B.S. (year, month 1..12, day 1..32) from any supported date string/number.
+ */
+export function parseBSDateParts(dateInput?: any): { year: number; month: number; day: number } | null {
+  const sortVal = getNepaliDateSortValue(dateInput);
+  if (!sortVal || sortVal < 20000101) return null;
+  const year = Math.floor(sortVal / 10000);
+  const month = Math.floor((sortVal % 10000) / 100);
+  const day = sortVal % 100;
+  if (month < 1 || month > 12 || day < 1 || day > 32) return null;
+  return { year, month, day };
+}
+
+/**
+ * Formats a stored B.S. date string according to user's General Preferences:
+ * - calendar: 'BS' | 'AD'
+ * - dateFormat: 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'YYYY Month DD'
+ */
+export function formatAppDate(
+  dateInput?: any,
+  calendar: 'BS' | 'AD' = 'BS',
+  dateFormat: string = 'YYYY Month DD'
+): string {
+  if (!dateInput) return '';
+  const parts = parseBSDateParts(dateInput);
+  if (!parts) return String(dateInput);
+
+  let y = parts.year;
+  let m = parts.month;
+  let d = parts.day;
+  let monthName = BS_MONTH_NAMES_EN[m - 1] || pad2(m);
+
+  if (calendar === 'AD') {
+    try {
+      const nd = new NepaliDate(y, m - 1, d);
+      const adDate = nd.getDateObject();
+      if (adDate && !isNaN(adDate.getTime())) {
+        y = adDate.getFullYear();
+        m = adDate.getMonth() + 1;
+        d = adDate.getDate();
+        monthName = AD_MONTH_NAMES_SHORT[m - 1] || pad2(m);
+      }
+    } catch {
+      // Fallback to B.S. if conversion fails
+    }
+  }
+
+  if (dateFormat === 'YYYY-MM-DD') {
+    return `${y}-${pad2(m)}-${pad2(d)}`;
+  }
+  if (dateFormat === 'DD/MM/YYYY') {
+    return `${pad2(d)}/${pad2(m)}/${y}`;
+  }
+  return `${y} ${monthName} ${pad2(d)}`;
+}
+
+/**
+ * Formats an HH:mm time string into 12H or 24H format.
+ */
+export function formatAppTime(timeStr?: string, timeFormat: '12H' | '24H' = '12H'): string {
+  if (!timeStr) return '';
+  const trimmed = timeStr.trim();
+  const match = trimmed.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (!match) return trimmed;
+
+  let hour = parseInt(match[1], 10);
+  const minute = match[2];
+  const meridiem = match[3]?.toUpperCase();
+
+  if (meridiem === 'PM' && hour < 12) hour += 12;
+  if (meridiem === 'AM' && hour === 12) hour = 0;
+
+  if (timeFormat === '24H') {
+    return `${pad2(hour)}:${minute}`;
+  }
+
+  const suffix = hour >= 12 ? 'PM' : 'AM';
+  const hour12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${hour12}:${minute} ${suffix}`;
+}
+

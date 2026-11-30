@@ -8,10 +8,12 @@ import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc
 import { db } from '../lib/firebase';
 import { InventoryItem, Category } from '../types';
 import NepaliDatePicker from '../components/NepaliDatePicker';
+import { useFormatters } from '../hooks/useFormatters';
 
 export default function Inventory() {
   const { language, farmId } = useAppStore();
   const t = translations[language];
+  const { formatDate, formatNumber } = useFormatters();
 
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -139,14 +141,14 @@ export default function Inventory() {
                   <td className="p-4 text-stone-600">{index + 1}</td>
                   <td className="p-4 font-medium text-stone-800">
                     <div>{item.itemName}</div>
-                    {item.expiryDateBS && <div className="text-xs text-stone-500 font-normal">Exp: {item.expiryDateBS}</div>}
+                    {item.expiryDateBS && <div className="text-xs text-stone-500 font-normal">Exp: {formatDate(item.expiryDateBS)}</div>}
                   </td>
                   <td className="p-4 text-stone-600">{item.category}</td>
                   <td className={`p-4 text-right font-medium ${isLowStock ? 'text-red-600' : 'text-stone-900'}`}>
-                    {item.currentStock} {item.unit}
+                    {formatNumber(item.currentStock)} {item.unit}
                   </td>
                   <td className="p-4 text-right text-stone-600">
-                    {item.minThreshold} {item.unit}
+                    {formatNumber(item.minThreshold)} {item.unit}
                   </td>
                   <td className="p-4 text-center">
                     {isLowStock ? (

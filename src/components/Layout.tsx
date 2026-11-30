@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
 import { signOut } from 'firebase/auth';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -16,7 +16,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 
 export default function Layout() {
   const isOnline = useNetworkStatus();
-  const { language, setLanguage, user, farmId } = useAppStore();
+  const { language, setLanguage, user, farmId, setPreferences } = useAppStore();
   const [farmName, setFarmName] = useState('');
   const [farmLogo, setFarmLogo] = useState('');
   const location = useLocation();
@@ -24,14 +24,22 @@ export default function Layout() {
 
   useEffect(() => {
     if (!farmId) return;
-    const unsub = onSnapshot(doc(db, 'farms', farmId), snap => {
+    const unsubFarm = onSnapshot(doc(db, 'farms', farmId), snap => {
       if (snap.exists()) {
         setFarmName(snap.data().name);
         setFarmLogo(snap.data().logoUrl || '');
       }
     });
-    return () => unsub();
-  }, [farmId]);
+    const unsubSettings = onSnapshot(doc(db, 'settings', farmId), snap => {
+      if (snap.exists() && snap.data()?.general) {
+        setPreferences(snap.data().general);
+      }
+    });
+    return () => {
+      unsubFarm();
+      unsubSettings();
+    };
+  }, [farmId, setPreferences]);
 
   const t = translations[language];
 
@@ -368,7 +376,13 @@ export default function Layout() {
             </div>
 
             <button
-              onClick={() => setLanguage(language === 'en' ? 'ne' : 'en')}
+              onClick={() => {
+                const nextLang = language === 'en' ? 'ne' : 'en';
+                setLanguage(nextLang);
+                if (farmId) {
+                  setDoc(doc(db, 'settings', farmId), { general: { language: nextLang }, farmId }, { merge: true }).catch(() => {});
+                }
+              }}
               className="flex items-center space-x-2 p-2 lg:px-3 lg:py-1.5 rounded-xl border border-stone-200/50 hover:bg-stone-50 transition-colors text-stone-600"
             >
               <Languages size={18} />

@@ -8,10 +8,12 @@ import { Task, Employee } from '../types';
 import NepaliDate from 'nepali-datetime';
 import NepaliDatePicker from '../components/NepaliDatePicker';
 import EditTaskModal from '../components/EditTaskModal';
+import { useFormatters } from '../hooks/useFormatters';
 
 export default function Tasks() {
   const { language, farmId } = useAppStore();
   const t = translations[language];
+  const { formatDate, formatTime } = useFormatters();
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -221,11 +223,11 @@ export default function Tasks() {
                     )}
                   </td>
                   <td className="px-2.5 py-3 w-px whitespace-nowrap text-stone-600">
-                    <div className="font-medium text-xs">{task.dueDateBS}</div>
+                    <div className="font-medium text-xs">{formatDate(task.dueDateBS)}</div>
                     {task.dueTime && (
                       <div className="text-[11px] text-stone-400 flex items-center space-x-1 mt-0.5">
                         <Clock size={11} />
-                        <span>{task.dueTime}</span>
+                        <span>{formatTime(task.dueTime)}</span>
                       </div>
                     )}
                   </td>

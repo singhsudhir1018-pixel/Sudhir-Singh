@@ -19,6 +19,7 @@ import { db } from '../lib/firebase';
 import NepaliDate from 'nepali-datetime';
 import NepaliDatePicker from './NepaliDatePicker';
 import { sortTransactionsDesc } from '../lib/nepaliDateHelper';
+import { useFormatters } from '../hooks/useFormatters';
 
 interface Props {
   party: Party | null;
@@ -29,6 +30,7 @@ interface Props {
 export default function PartyKhataModal({ party, isOpen, onClose }: Props) {
   const { farmId, language } = useAppStore();
   const t = translations[language];
+  const { formatDate, formatCurrency } = useFormatters();
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [unlinkedTxs, setUnlinkedTxs] = useState<Transaction[]>([]);
@@ -382,7 +384,7 @@ export default function PartyKhataModal({ party, isOpen, onClose }: Props) {
               {language === 'ne' ? 'वर्तमान खाता स्थिति (Current Khata Status)' : 'Current Khata Status'}
             </span>
             <div className="text-2xl sm:text-3xl font-black text-white mt-1">
-              Rs. {Math.abs(pendingBal).toLocaleString()}
+              {formatCurrency(Math.abs(pendingBal))}
             </div>
             <div className="mt-2 inline-flex items-center space-x-2">
               <span className={`px-3 py-1 text-xs font-extrabold rounded-full border ${statusInfo.badgeClass}`}>
@@ -643,10 +645,10 @@ export default function PartyKhataModal({ party, isOpen, onClose }: Props) {
                       <div key={tx.id} className="py-2 flex items-center justify-between gap-3 text-xs">
                         <div className="min-w-0">
                           <div className="font-bold text-stone-800 truncate">
-                            {tx.subCategory || tx.category} — Rs. {tx.amount.toLocaleString()}
+                            {tx.subCategory || tx.category} — {formatCurrency(tx.amount)}
                           </div>
                           <div className="text-[11px] text-stone-500 truncate">
-                            {tx.dateBS} • {tx.paymentMethod} {tx.notes ? `• ${tx.notes}` : ''}
+                            {formatDate(tx.dateBS)} • {tx.paymentMethod} {tx.notes ? `• ${tx.notes}` : ''}
                           </div>
                         </div>
                         <button
@@ -707,7 +709,7 @@ export default function PartyKhataModal({ party, isOpen, onClose }: Props) {
                     return (
                       <tr key={tx.id || idx} className="hover:bg-stone-50/80 transition-colors">
                         <td className="px-2 py-2.5 w-px whitespace-nowrap text-center text-stone-400">{idx + 1}</td>
-                        <td className="px-2.5 py-2.5 w-px whitespace-nowrap text-stone-700">{tx.dateBS}</td>
+                        <td className="px-2.5 py-2.5 w-px whitespace-nowrap text-stone-700">{formatDate(tx.dateBS)}</td>
                         <td className="p-3">
                           <div className="font-semibold text-stone-900">{tx.subCategory || tx.category}</div>
                           {tx.notes && <div className="text-[11px] text-stone-400 font-normal">{tx.notes}</div>}
@@ -724,7 +726,7 @@ export default function PartyKhataModal({ party, isOpen, onClose }: Props) {
                         <td className={`p-3 text-right font-bold ${
                           isInflow ? 'text-emerald-600' : 'text-rose-600'
                         }`}>
-                          {isInflow ? '+ ' : '- '}Rs. {tx.amount.toLocaleString()}
+                          {isInflow ? '+ ' : '- '}{formatCurrency(tx.amount)}
                         </td>
                       </tr>
                     );
