@@ -24,6 +24,7 @@ import {
   List,
   ChevronDown,
   Check,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { translations } from '../lib/translations';
@@ -45,6 +46,56 @@ type LedgerTransaction = Transaction & { isPartnerOpening?: boolean };
 type SortOption = 'DATE_DESC' | 'DATE_ASC' | 'AMOUNT_DESC' | 'AMOUNT_ASC' | 'CATEGORY_ASC';
 type ReportViewMode = 'LEDGER' | 'SUMMARY';
 type SummarySortOption = 'EXPENSE_DESC' | 'INCOME_DESC' | 'COUNT_DESC' | 'NAME_ASC';
+
+type LedgerColKey = 'sn' | 'date' | 'category' | 'party' | 'account' | 'debit' | 'credit' | 'amount' | 'notes';
+type SummaryColKey = 'sn' | 'category' | 'parentCategory' | 'count' | 'expense' | 'income' | 'share';
+
+const TABLE_PREFS_STORAGE_KEY = 'agri_finance_table_prefs_v1';
+
+const DEFAULT_LEDGER_VISIBLE: Record<LedgerColKey, boolean> = {
+  sn: true,
+  date: true,
+  category: true,
+  party: true,
+  account: true,
+  debit: true,
+  credit: true,
+  amount: true,
+  notes: true,
+};
+
+const DEFAULT_SUMMARY_VISIBLE: Record<SummaryColKey, boolean> = {
+  sn: true,
+  category: true,
+  parentCategory: true,
+  count: true,
+  expense: true,
+  income: true,
+  share: true,
+};
+
+const DEFAULT_COL_WIDTHS: Record<string, number> = {
+  ledger_sn: 48,
+  ledger_date: 108,
+  ledger_category: 145,
+  ledger_party: 170,
+  ledger_account: 112,
+  ledger_debit: 108,
+  ledger_credit: 122,
+  ledger_amount: 118,
+  ledger_notes: 270,
+  ledger_actions: 96,
+  summary_sn: 48,
+  summary_category: 195,
+  summary_parentCategory: 150,
+  summary_count: 85,
+  summary_expense: 135,
+  summary_income: 135,
+  summary_share: 85,
+  summary_details: 96,
+};
+
+const DEFAULT_ROW_HEIGHT = 34;
 
 interface CategorySummaryRow {
   key: string;
@@ -84,6 +135,129 @@ export default function Finance() {
   const [dateToBS, setDateToBS] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('DATE_DESC');
   const [summarySortBy, setSummarySortBy] = useState<SummarySortOption>('EXPENSE_DESC');
+
+  // Table Column Visibility, Column Widths & Row Height Customization
+  const [visibleLedgerCols, setVisibleLedgerCols] = useState<Record<LedgerColKey, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(TABLE_PREFS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.visibleLedgerCols) return { ...DEFAULT_LEDGER_VISIBLE, ...parsed.visibleLedgerCols };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_LEDGER_VISIBLE;
+  });
+  const [visibleSummaryCols, setVisibleSummaryCols] = useState<Record<SummaryColKey, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(TABLE_PREFS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.visibleSummaryCols) return { ...DEFAULT_SUMMARY_VISIBLE, ...parsed.visibleSummaryCols };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_SUMMARY_VISIBLE;
+  });
+  const [colWidths, setColWidths] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem(TABLE_PREFS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.colWidths) return { ...DEFAULT_COL_WIDTHS, ...parsed.colWidths };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_COL_WIDTHS;
+  });
+  const [rowHeightPx, setRowHeightPx] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem(TABLE_PREFS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.rowHeightPx === 'number') {
+          return Math.max(24, Math.min(110, parsed.rowHeightPx));
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_ROW_HEIGHT;
+  });
+  const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
+  const customizeRef = useRef<HTMLDivElement>(null);
+  useOnClickOutside(customizeRef, () => setIsCustomizeOpen(false));
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        TABLE_PREFS_STORAGE_KEY,
+        JSON.stringify({ visibleLedgerCols, visibleSummaryCols, colWidths, rowHeightPx })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [visibleLedgerCols, visibleSummaryCols, colWidths, rowHeightPx]);
+
+  const startColResize = (e: React.MouseEvent, colKey: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = colWidths[colKey] ?? DEFAULT_COL_WIDTHS[colKey] ?? 120;
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const delta = moveEvent.clientX - startX;
+      const nextWidth = Math.max(42, Math.min(720, Math.round(startWidth + delta)));
+      setColWidths((prev) => ({ ...prev, [colKey]: nextWidth }));
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
+
+  const startRowResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    const startHeight = rowHeightPx;
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const delta = moveEvent.clientY - startY;
+      const nextHeight = Math.max(24, Math.min(110, Math.round(startHeight + delta)));
+      setRowHeightPx(nextHeight);
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
+
+  const resetTableCustomization = () => {
+    setVisibleLedgerCols(DEFAULT_LEDGER_VISIBLE);
+    setVisibleSummaryCols(DEFAULT_SUMMARY_VISIBLE);
+    setColWidths(DEFAULT_COL_WIDTHS);
+    setRowHeightPx(DEFAULT_ROW_HEIGHT);
+  };
 
   // PDF generation states
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -851,17 +1025,256 @@ export default function Finance() {
       ? t.expense || 'Expense'
       : t.capitalInflow || 'Capital / Equity';
 
+  // Active visible column keys & proportional print/PDF width calculations
+  const activeLedgerPrintableKeys: LedgerColKey[] = useMemo(() => {
+    const base: LedgerColKey[] =
+      activeTab === 'ALL'
+        ? ['sn', 'date', 'category', 'party', 'account', 'debit', 'credit', 'notes']
+        : ['sn', 'date', 'category', 'party', 'account', 'amount', 'notes'];
+    const filtered = base.filter((k) => visibleLedgerCols[k]);
+    return filtered.length > 0 ? filtered : ['sn'];
+  }, [activeTab, visibleLedgerCols]);
+
+  const activeSummaryPrintableKeys: SummaryColKey[] = useMemo(() => {
+    const base: SummaryColKey[] = ['sn', 'category', 'parentCategory', 'count', 'expense', 'income', 'share'];
+    const filtered = base.filter((k) => visibleSummaryCols[k]);
+    return filtered.length > 0 ? filtered : ['sn'];
+  }, [visibleSummaryCols]);
+
+  const ledgerPrintableTotalWidth = useMemo(
+    () =>
+      activeLedgerPrintableKeys.reduce(
+        (sum, k) => sum + (colWidths[`ledger_${k}`] ?? DEFAULT_COL_WIDTHS[`ledger_${k}`] ?? 120),
+        0
+      ),
+    [activeLedgerPrintableKeys, colWidths]
+  );
+
+  const summaryPrintableTotalWidth = useMemo(
+    () =>
+      activeSummaryPrintableKeys.reduce(
+        (sum, k) => sum + (colWidths[`summary_${k}`] ?? DEFAULT_COL_WIDTHS[`summary_${k}`] ?? 120),
+        0
+      ),
+    [activeSummaryPrintableKeys, colWidths]
+  );
+
+  const ledgerLeadingColSpan = useMemo(
+    () => (['sn', 'date', 'category', 'party', 'account'] as LedgerColKey[]).filter((k) => visibleLedgerCols[k]).length,
+    [visibleLedgerCols]
+  );
+
+  const summaryLeadingColSpan = useMemo(
+    () => (['sn', 'category', 'parentCategory'] as SummaryColKey[]).filter((k) => visibleSummaryCols[k]).length,
+    [visibleSummaryCols]
+  );
+
+  const ledgerColumnOptions: { key: LedgerColKey; label: string }[] = useMemo(
+    () => [
+      { key: 'sn', label: t.sn || 'S.N.' },
+      { key: 'date', label: t.dateBS || 'Date (B.S.)' },
+      { key: 'category', label: language === 'ne' ? 'सामग्री / उप-वर्ग' : 'Item / Sub-Category' },
+      { key: 'party', label: t.partyOrPartner || 'Party / Partner' },
+      { key: 'account', label: language === 'ne' ? 'खाता' : 'Account' },
+      ...(activeTab === 'ALL'
+        ? [
+            { key: 'debit' as LedgerColKey, label: language === 'ne' ? 'डेबिट (खर्च)' : 'Debit (Dr.)' },
+            { key: 'credit' as LedgerColKey, label: language === 'ne' ? 'क्रेडिट (आम्दानी/पूँजी)' : 'Credit (Cr.)' },
+          ]
+        : [{ key: 'amount' as LedgerColKey, label: t.amount || 'Amount' }]),
+      { key: 'notes', label: language === 'ne' ? 'कैफियत' : 'Remarks / Notes' },
+    ],
+    [activeTab, language, t]
+  );
+
+  const summaryColumnOptions: { key: SummaryColKey; label: string }[] = useMemo(
+    () => [
+      { key: 'sn', label: t.sn || 'S.N.' },
+      { key: 'category', label: language === 'ne' ? 'सामग्री / शीर्षक' : 'Item / Sub-Category' },
+      { key: 'parentCategory', label: language === 'ne' ? 'मुख्य वर्ग' : 'Parent Category' },
+      { key: 'count', label: language === 'ne' ? 'संख्या' : 'Count' },
+      { key: 'expense', label: language === 'ne' ? 'जम्मा खर्च (डेबिट)' : 'Total Expense (Dr.)' },
+      { key: 'income', label: language === 'ne' ? 'जम्मा क्रेडिट' : 'Total Credit (Cr.)' },
+      { key: 'share', label: language === 'ne' ? 'खर्च %' : 'Share %' },
+    ],
+    [language, t]
+  );
+
+  const hiddenColsCount =
+    viewMode === 'SUMMARY'
+      ? summaryColumnOptions.filter((c) => !visibleSummaryCols[c.key]).length
+      : ledgerColumnOptions.filter((c) => !visibleLedgerCols[c.key]).length;
+
+  const toggleLedgerCol = (key: LedgerColKey) => {
+    setVisibleLedgerCols((prev) => {
+      if (prev[key] && activeLedgerPrintableKeys.length <= 1) return prev;
+      return { ...prev, [key]: !prev[key] };
+    });
+  };
+
+  const toggleSummaryCol = (key: SummaryColKey) => {
+    setVisibleSummaryCols((prev) => {
+      if (prev[key] && activeSummaryPrintableKeys.length <= 1) return prev;
+      return { ...prev, [key]: !prev[key] };
+    });
+  };
+
   return (
     <div className="space-y-6 print:space-y-4">
       <div className={previewTx ? 'print:hidden space-y-6 print:space-y-4' : 'space-y-6 print:space-y-4'}>
-        {printOrientation !== 'auto' && (
-          <style>{`@media print { @page { size: A4 ${printOrientation}; margin: 8mm; } }`}</style>
-        )}
+        <style>{`
+          .finance-custom-table {
+            table-layout: fixed;
+          }
+          .finance-custom-col {
+            width: var(--col-px);
+          }
+          .finance-custom-row td {
+            height: var(--row-h);
+          }
+          @media print {
+            ${printOrientation !== 'auto' ? `@page { size: A4 ${printOrientation}; margin: 8mm; }` : ''}
+            .finance-custom-table {
+              width: 100% !important;
+              min-width: 0 !important;
+              table-layout: fixed !important;
+            }
+            .finance-custom-col {
+              width: var(--col-pct) !important;
+            }
+            .finance-custom-row td {
+              height: var(--row-h) !important;
+            }
+          }
+        `}</style>
 
         {/* Top Page Title & Export Actions */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 print:hidden">
           <h1 className="text-2xl font-bold text-stone-800">{t.finance}</h1>
           <div className="flex flex-wrap items-center gap-2">
+            {/* Customize Table Columns & Size Popover */}
+            <div className="relative" ref={customizeRef}>
+              <button
+                type="button"
+                onClick={() => setIsCustomizeOpen((prev) => !prev)}
+                className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl border text-sm font-medium transition-colors ${
+                  isCustomizeOpen || hiddenColsCount > 0
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                <SlidersHorizontal size={16} />
+                <span>{language === 'ne' ? 'टेबल / कोलम मिलाउनुहोस्' : 'Customize Table'}</span>
+                {hiddenColsCount > 0 && (
+                  <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-amber-600 text-white leading-none">
+                    -{hiddenColsCount}
+                  </span>
+                )}
+              </button>
+
+              {isCustomizeOpen && (
+                <div className="absolute right-0 sm:left-0 sm:right-auto mt-2 w-80 bg-white border border-stone-200 rounded-2xl shadow-2xl z-50 p-4 space-y-4">
+                  <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+                    <div>
+                      <h3 className="text-sm font-bold text-stone-800">
+                        {language === 'ne' ? 'कोलम र Row साइज मिलाउनुहोस्' : 'Customize Columns & Rows'}
+                      </h3>
+                      <p className="text-[11px] text-stone-500">
+                        {language === 'ne'
+                          ? 'प्रिन्ट, PDF र स्क्रिन सबैमा लागू हुन्छ'
+                          : 'Applies to Screen, Print & PDF'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsCustomizeOpen(false)}
+                      className="p-1 text-stone-400 hover:text-stone-600 rounded-lg"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  {/* Column Toggles */}
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold text-stone-600">
+                      {language === 'ne' ? 'देखाउने कोलमहरू छान्नुहोस्:' : 'Show / Hide Columns:'}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
+                      {(viewMode === 'SUMMARY' ? summaryColumnOptions : ledgerColumnOptions).map((col) => {
+                        const checked =
+                          viewMode === 'SUMMARY'
+                            ? visibleSummaryCols[col.key as SummaryColKey]
+                            : visibleLedgerCols[col.key as LedgerColKey];
+                        return (
+                          <label
+                            key={col.key}
+                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900 font-semibold'
+                                : 'bg-stone-50 border-stone-200 text-stone-500'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                viewMode === 'SUMMARY'
+                                  ? toggleSummaryCol(col.key as SummaryColKey)
+                                  : toggleLedgerCol(col.key as LedgerColKey)
+                              }
+                              className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                            />
+                            <span className="truncate">{col.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Row Height Slider */}
+                  <div className="space-y-1.5 pt-2 border-t border-stone-100">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-stone-600">
+                        {language === 'ne' ? 'Row उचाइ (Row Height)' : 'Row Height'}
+                      </span>
+                      <span className="font-semibold text-emerald-700 tabular-nums">{rowHeightPx}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={24}
+                      max={90}
+                      value={rowHeightPx}
+                      onChange={(e) => setRowHeightPx(Number(e.target.value))}
+                      className="w-full accent-emerald-600 cursor-pointer"
+                    />
+                    <p className="text-[11px] text-stone-500 leading-snug">
+                      {language === 'ne'
+                        ? 'सुझाव: माउसले टेबलको कोलम लाइन दायाँ-बायाँ वा Row को तल्लो लाइन तल-माथि तानेर पनि साइज मिलाउन सकिन्छ।'
+                        : 'Tip: You can also drag any column right border or row bottom border directly with your mouse.'}
+                    </p>
+                  </div>
+
+                  <div className="pt-2 border-t border-stone-100 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={resetTableCustomization}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 transition-colors"
+                    >
+                      <RotateCcw size={13} />
+                      <span>{language === 'ne' ? 'डिफल्ट रिसेट' : 'Reset Default'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsCustomizeOpen(false)}
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+                    >
+                      {language === 'ne' ? 'ठीक छ' : 'Done'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               onClick={handleExportCSV}
               className="flex items-center space-x-2 px-3.5 py-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 transition-colors text-sm font-medium"
@@ -1386,105 +1799,263 @@ export default function Finance() {
           {/* VIEW 1: Detailed Ledger Table */}
           {viewMode === 'LEDGER' && (
             <div className="overflow-x-auto print:overflow-visible">
-              <table className="w-full text-left border-collapse text-xs sm:text-sm print:text-[11px] [&_th]:border [&_th]:border-stone-200 [&_td]:border [&_td]:border-stone-200">
+              <table
+                style={{
+                  minWidth: `${ledgerPrintableTotalWidth + (colWidths.ledger_actions ?? 96)}px`,
+                  ['--row-h' as string]: `${rowHeightPx}px`,
+                }}
+                className="finance-custom-table w-full text-left border-collapse text-xs sm:text-sm print:text-[11px] [&_th]:border [&_th]:border-stone-200 [&_td]:border [&_td]:border-stone-200"
+              >
+                <colgroup>
+                  {activeLedgerPrintableKeys.map((k) => {
+                    const w = colWidths[`ledger_${k}`] ?? DEFAULT_COL_WIDTHS[`ledger_${k}`] ?? 120;
+                    const pct = (w / Math.max(ledgerPrintableTotalWidth, 1)) * 100;
+                    return (
+                      <col
+                        key={k}
+                        className="finance-custom-col"
+                        style={
+                          {
+                            '--col-px': `${w}px`,
+                            '--col-pct': `${pct.toFixed(2)}%`,
+                          } as React.CSSProperties
+                        }
+                      />
+                    );
+                  })}
+                  <col
+                    className="print:hidden"
+                    style={{ width: `${colWidths.ledger_actions ?? 96}px` }}
+                  />
+                </colgroup>
                 <thead>
                   <tr className="bg-stone-50 border-b border-stone-200 text-stone-600 font-semibold text-xs sm:text-sm print:text-[11px]">
-                    <th className="px-2.5 py-2 print:px-1.5 print:py-1 w-px whitespace-nowrap text-center">{t.sn}</th>
-                    <th className="px-2.5 py-2 print:px-2 print:py-1 w-px whitespace-nowrap">{t.dateBS}</th>
-                    <th className="px-3 py-2 print:px-2 print:py-1 whitespace-nowrap">
-                      {language === 'ne' ? 'सामग्री / उप-वर्ग' : 'Item / Sub-Category'}
-                    </th>
-                    <th className="px-3 py-2 print:px-2 print:py-1 whitespace-nowrap">
-                      {t.partyOrPartner || 'Party / Partner'}
-                    </th>
-                    <th className="px-3 py-2 print:px-2 print:py-1 whitespace-nowrap">
-                      {language === 'ne' ? 'खाता' : 'Account'}
-                    </th>
+                    {visibleLedgerCols.sn && (
+                      <th className="relative px-2 py-2 print:px-1.5 print:py-1 text-center select-none overflow-hidden">
+                        <span className="block truncate">{t.sn}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'ledger_sn')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, ledger_sn: DEFAULT_COL_WIDTHS.ledger_sn }))}
+                          title={language === 'ne' ? 'कोलम चौडाइ तान्नुहोस्' : 'Drag to resize column'}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    {visibleLedgerCols.date && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 select-none overflow-hidden">
+                        <span className="block truncate">{t.dateBS}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'ledger_date')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, ledger_date: DEFAULT_COL_WIDTHS.ledger_date }))}
+                          title={language === 'ne' ? 'कोलम चौडाइ तान्नुहोस्' : 'Drag to resize column'}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    {visibleLedgerCols.category && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 select-none overflow-hidden">
+                        <span className="block truncate">
+                          {language === 'ne' ? 'सामग्री / उप-वर्ग' : 'Item / Sub-Category'}
+                        </span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'ledger_category')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, ledger_category: DEFAULT_COL_WIDTHS.ledger_category }))}
+                          title={language === 'ne' ? 'कोलम चौडाइ तान्नुहोस्' : 'Drag to resize column'}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    {visibleLedgerCols.party && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 select-none overflow-hidden">
+                        <span className="block truncate">{t.partyOrPartner || 'Party / Partner'}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'ledger_party')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, ledger_party: DEFAULT_COL_WIDTHS.ledger_party }))}
+                          title={language === 'ne' ? 'कोलम चौडाइ तान्नुहोस्' : 'Drag to resize column'}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    {visibleLedgerCols.account && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 select-none overflow-hidden">
+                        <span className="block truncate">{language === 'ne' ? 'खाता' : 'Account'}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'ledger_account')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, ledger_account: DEFAULT_COL_WIDTHS.ledger_account }))}
+                          title={language === 'ne' ? 'कोलम चौडाइ तान्नुहोस्' : 'Drag to resize column'}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
                     {activeTab === 'ALL' ? (
                       <>
-                        <th className="px-3 py-2 print:px-2 print:py-1 text-right whitespace-nowrap text-rose-700">
-                          {language === 'ne' ? 'डेबिट (खर्च)' : 'Debit (Dr.)'}
-                        </th>
-                        <th className="px-3 py-2 print:px-2 print:py-1 text-right whitespace-nowrap text-emerald-700">
-                          {language === 'ne' ? 'क्रेडिट (आम्दानी/पूँजी)' : 'Credit (Cr.)'}
-                        </th>
+                        {visibleLedgerCols.debit && (
+                          <th className="relative px-2.5 py-2 print:px-2 print:py-1 text-right text-rose-700 select-none overflow-hidden">
+                            <span className="block truncate">{language === 'ne' ? 'डेबिट (खर्च)' : 'Debit (Dr.)'}</span>
+                            <div
+                              onMouseDown={(e) => startColResize(e, 'ledger_debit')}
+                              onDoubleClick={() => setColWidths((p) => ({ ...p, ledger_debit: DEFAULT_COL_WIDTHS.ledger_debit }))}
+                              title={language === 'ne' ? 'कोलम चौडाइ तान्नुहोस्' : 'Drag to resize column'}
+                              className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                            />
+                          </th>
+                        )}
+                        {visibleLedgerCols.credit && (
+                          <th className="relative px-2.5 py-2 print:px-2 print:py-1 text-right text-emerald-700 select-none overflow-hidden">
+                            <span className="block truncate">
+                              {language === 'ne' ? 'क्रेडिट (आम्दानी/पूँजी)' : 'Credit (Cr.)'}
+                            </span>
+                            <div
+                              onMouseDown={(e) => startColResize(e, 'ledger_credit')}
+                              onDoubleClick={() => setColWidths((p) => ({ ...p, ledger_credit: DEFAULT_COL_WIDTHS.ledger_credit }))}
+                              title={language === 'ne' ? 'कोलम चौडाइ तान्नुहोस्' : 'Drag to resize column'}
+                              className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                            />
+                          </th>
+                        )}
                       </>
                     ) : (
-                      <th className="px-3 py-2 print:px-2 print:py-1 text-right whitespace-nowrap">{t.amount}</th>
+                      visibleLedgerCols.amount && (
+                        <th className="relative px-2.5 py-2 print:px-2 print:py-1 text-right select-none overflow-hidden">
+                          <span className="block truncate">{t.amount}</span>
+                          <div
+                            onMouseDown={(e) => startColResize(e, 'ledger_amount')}
+                            onDoubleClick={() => setColWidths((p) => ({ ...p, ledger_amount: DEFAULT_COL_WIDTHS.ledger_amount }))}
+                            title={language === 'ne' ? 'कोलम चौडाइ तान्नुहोस्' : 'Drag to resize column'}
+                            className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                          />
+                        </th>
+                      )
                     )}
-                    <th className="px-3 py-2 print:px-2 print:py-1 whitespace-nowrap">
-                      {language === 'ne' ? 'कैफियत' : 'Remarks / Notes'}
+                    {visibleLedgerCols.notes && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 select-none overflow-hidden">
+                        <span className="block truncate">{language === 'ne' ? 'कैफियत' : 'Remarks / Notes'}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'ledger_notes')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, ledger_notes: DEFAULT_COL_WIDTHS.ledger_notes }))}
+                          title={language === 'ne' ? 'कोलम चौडाइ तान्नुहोस्' : 'Drag to resize column'}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    <th className="relative px-2.5 py-2 text-center select-none print:hidden">
+                      <span className="block truncate">{t.actions || 'Actions'}</span>
                     </th>
-                    <th className="px-2.5 py-2 text-center whitespace-nowrap print:hidden">{t.actions || 'Actions'}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredTx.map((tx, idx) => {
                     const isDebit = tx.type === 'EXPENSE';
                     const isCredit = tx.type === 'INCOME' || tx.type === 'CAPITAL_INFLOW';
+                    const rowDragHandle = (
+                      <div
+                        onMouseDown={startRowResize}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setRowHeightPx(DEFAULT_ROW_HEIGHT);
+                        }}
+                        title={
+                          language === 'ne'
+                            ? 'Row उचाइ घटाउन/बढाउन तल-माथि तान्नुहोस् (डबल-क्लिक: डिफल्ट)'
+                            : 'Drag to resize row height (double-click to reset)'
+                        }
+                        className="print:hidden absolute left-0 right-0 bottom-0 h-1.5 cursor-row-resize hover:bg-emerald-500/45 transition-colors z-10"
+                      />
+                    );
                     return (
-                      <tr key={tx.id || idx} className="border-b border-stone-100 hover:bg-stone-50 print:border-stone-200">
-                        <td className="px-2.5 py-1.5 print:px-1.5 print:py-1 w-px whitespace-nowrap text-center text-stone-600 tabular-nums">
-                          {idx + 1}
-                        </td>
-                        <td className="px-2.5 py-1.5 print:px-2 print:py-1 w-px whitespace-nowrap text-stone-600 tabular-nums">
-                          {formatDate(tx.dateBS)}
-                        </td>
-                        <td className="px-3 py-1.5 print:px-2 print:py-1 whitespace-nowrap text-stone-800 font-medium">
-                          {tx.subCategory || tx.category}
-                        </td>
-                        <td className="px-3 py-1.5 print:px-2 print:py-1 whitespace-nowrap text-stone-700">
-                          {(() => {
-                            const info = getPartyOrPartnerInfo(tx);
-                            if (!info) return <span className="text-stone-400 font-normal">-</span>;
-                            return (
-                              <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                                <span className="font-semibold text-stone-900">{info.name}</span>
-                                <span
-                                  className={`text-[10px] px-1.5 py-0.5 leading-none rounded border font-medium whitespace-nowrap ${info.badgeColor}`}
-                                >
-                                  {info.badgeLabel}
-                                </span>
-                              </div>
-                            );
-                          })()}
-                        </td>
-                        <td className="px-3 py-1.5 print:px-2 print:py-1 whitespace-nowrap text-stone-600">
-                          {getAccountName(tx.accountId, tx.paymentMethod)}
-                        </td>
-                        {activeTab === 'ALL' ? (
-                          <>
-                            <td className="px-3 py-1.5 print:px-2 print:py-1 text-right font-semibold tabular-nums whitespace-nowrap text-rose-600">
-                              {isDebit ? formatCurrency(tx.amount) : <span className="text-stone-300 font-normal">-</span>}
-                            </td>
-                            <td
-                              className={`px-3 py-1.5 print:px-2 print:py-1 text-right font-semibold tabular-nums whitespace-nowrap ${
-                                tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-emerald-600'
-                              }`}
-                            >
-                              {isCredit ? formatCurrency(tx.amount) : <span className="text-stone-300 font-normal">-</span>}
-                            </td>
-                          </>
-                        ) : (
-                          <td
-                            className={`px-3 py-1.5 print:px-2 print:py-1 text-right font-medium tabular-nums whitespace-nowrap ${
-                              tx.type === 'INCOME'
-                                ? 'text-emerald-600'
-                                : tx.type === 'CAPITAL_INFLOW'
-                                ? 'text-indigo-600'
-                                : 'text-rose-600'
-                            }`}
-                          >
-                            {formatCurrency(tx.amount)}
+                      <tr
+                        key={tx.id || idx}
+                        className="finance-custom-row border-b border-stone-100 hover:bg-stone-50 print:border-stone-200"
+                      >
+                        {visibleLedgerCols.sn && (
+                          <td className="relative px-2 py-1 print:px-1.5 print:py-1 text-center text-stone-600 tabular-nums">
+                            {idx + 1}
+                            {rowDragHandle}
                           </td>
                         )}
-                        <td
-                          className="px-3 py-1.5 print:px-2 print:py-1 text-stone-600 max-w-[200px] truncate print:max-w-[160px] print:whitespace-normal print:leading-tight"
-                          title={tx.notes || ''}
-                        >
-                          {tx.notes ? tx.notes : <span className="text-stone-300">-</span>}
-                        </td>
-                        <td className="px-2.5 py-1 text-center whitespace-nowrap print:hidden">
+                        {visibleLedgerCols.date && (
+                          <td className="relative px-2.5 py-1 print:px-2 print:py-1 whitespace-nowrap overflow-hidden text-ellipsis text-stone-600 tabular-nums">
+                            {formatDate(tx.dateBS)}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        {visibleLedgerCols.category && (
+                          <td className="relative px-2.5 py-1 print:px-2 print:py-1 break-words whitespace-normal leading-snug text-stone-800 font-medium">
+                            {tx.subCategory || tx.category}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        {visibleLedgerCols.party && (
+                          <td className="relative px-2.5 py-1 print:px-2 print:py-1 break-words whitespace-normal leading-snug text-stone-700">
+                            {(() => {
+                              const info = getPartyOrPartnerInfo(tx);
+                              if (!info) return <span className="text-stone-400 font-normal">-</span>;
+                              return (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="font-semibold text-stone-900">{info.name}</span>
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.5 leading-none rounded border font-medium whitespace-nowrap ${info.badgeColor}`}
+                                  >
+                                    {info.badgeLabel}
+                                  </span>
+                                </div>
+                              );
+                            })()}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        {visibleLedgerCols.account && (
+                          <td className="relative px-2.5 py-1 print:px-2 print:py-1 break-words whitespace-normal leading-snug text-stone-600">
+                            {getAccountName(tx.accountId, tx.paymentMethod)}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        {activeTab === 'ALL' ? (
+                          <>
+                            {visibleLedgerCols.debit && (
+                              <td className="relative px-2.5 py-1 print:px-2 print:py-1 text-right font-semibold tabular-nums whitespace-nowrap overflow-hidden text-rose-600">
+                                {isDebit ? formatCurrency(tx.amount) : <span className="text-stone-300 font-normal">-</span>}
+                                {rowDragHandle}
+                              </td>
+                            )}
+                            {visibleLedgerCols.credit && (
+                              <td
+                                className={`relative px-2.5 py-1 print:px-2 print:py-1 text-right font-semibold tabular-nums whitespace-nowrap overflow-hidden ${
+                                  tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-emerald-600'
+                                }`}
+                              >
+                                {isCredit ? formatCurrency(tx.amount) : <span className="text-stone-300 font-normal">-</span>}
+                                {rowDragHandle}
+                              </td>
+                            )}
+                          </>
+                        ) : (
+                          visibleLedgerCols.amount && (
+                            <td
+                              className={`relative px-2.5 py-1 print:px-2 print:py-1 text-right font-medium tabular-nums whitespace-nowrap overflow-hidden ${
+                                tx.type === 'INCOME'
+                                  ? 'text-emerald-600'
+                                  : tx.type === 'CAPITAL_INFLOW'
+                                  ? 'text-indigo-600'
+                                  : 'text-rose-600'
+                              }`}
+                            >
+                              {formatCurrency(tx.amount)}
+                              {rowDragHandle}
+                            </td>
+                          )
+                        )}
+                        {visibleLedgerCols.notes && (
+                          <td
+                            className="relative px-2.5 py-1 print:px-2 print:py-1 text-stone-700 whitespace-normal break-words leading-snug"
+                            title={tx.notes || ''}
+                          >
+                            {tx.notes ? tx.notes : <span className="text-stone-300">-</span>}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        <td className="relative px-2 py-1 text-center whitespace-nowrap print:hidden">
                           <div className="inline-flex justify-center items-center space-x-1">
                             <button
                               onClick={() => setPreviewTx(tx)}
@@ -1520,13 +2091,14 @@ export default function Finance() {
                               </>
                             )}
                           </div>
+                          {rowDragHandle}
                         </td>
                       </tr>
                     );
                   })}
                   {filteredTx.length === 0 && (
                     <tr>
-                      <td colSpan={activeTab === 'ALL' ? 9 : 8} className="p-8 text-center text-stone-500">
+                      <td colSpan={activeLedgerPrintableKeys.length + 1} className="p-8 text-center text-stone-500">
                         {t.noData}
                       </td>
                     </tr>
@@ -1535,32 +2107,44 @@ export default function Finance() {
                 {filteredTx.length > 0 && (
                   <tfoot>
                     <tr className="bg-stone-100 font-bold text-stone-900 border-t-2 border-stone-300 text-xs sm:text-sm print:text-[11px]">
-                      <td colSpan={5} className="px-3 py-2 print:px-2 print:py-1 text-right whitespace-nowrap">
-                        {language === 'ne' ? 'जम्मा रकम (Total)' : 'Total'}
-                      </td>
-                      {activeTab === 'ALL' ? (
-                        <>
-                          <td className="px-3 py-2 print:px-2 print:py-1 text-right text-rose-700 tabular-nums whitespace-nowrap">
-                            {formatCurrency(filteredDebitTotal)}
-                          </td>
-                          <td className="px-3 py-2 print:px-2 print:py-1 text-right text-emerald-700 tabular-nums whitespace-nowrap">
-                            {formatCurrency(filteredCreditTotal)}
-                          </td>
-                        </>
-                      ) : (
-                        <td
-                          className={`px-3 py-2 print:px-2 print:py-1 text-right tabular-nums whitespace-nowrap ${
-                            activeTab === 'INCOME'
-                              ? 'text-emerald-700'
-                              : activeTab === 'EXPENSE'
-                              ? 'text-rose-700'
-                              : 'text-indigo-700'
-                          }`}
-                        >
-                          {formatCurrency(filteredAmountTotal)}
+                      {ledgerLeadingColSpan > 0 && (
+                        <td colSpan={ledgerLeadingColSpan} className="px-2.5 py-2 print:px-2 print:py-1 text-right whitespace-nowrap">
+                          {language === 'ne' ? 'जम्मा रकम (Total)' : 'Total'}
                         </td>
                       )}
-                      <td className="px-3 py-2 print:px-2 print:py-1"></td>
+                      {activeTab === 'ALL' ? (
+                        <>
+                          {visibleLedgerCols.debit && (
+                            <td className="px-2.5 py-2 print:px-2 print:py-1 text-right text-rose-700 tabular-nums whitespace-nowrap">
+                              {formatCurrency(filteredDebitTotal)}
+                            </td>
+                          )}
+                          {visibleLedgerCols.credit && (
+                            <td className="px-2.5 py-2 print:px-2 print:py-1 text-right text-emerald-700 tabular-nums whitespace-nowrap">
+                              {formatCurrency(filteredCreditTotal)}
+                            </td>
+                          )}
+                        </>
+                      ) : (
+                        visibleLedgerCols.amount && (
+                          <td
+                            className={`px-2.5 py-2 print:px-2 print:py-1 text-right tabular-nums whitespace-nowrap ${
+                              activeTab === 'INCOME'
+                                ? 'text-emerald-700'
+                                : activeTab === 'EXPENSE'
+                                ? 'text-rose-700'
+                                : 'text-indigo-700'
+                            }`}
+                          >
+                            {formatCurrency(filteredAmountTotal)}
+                          </td>
+                        )
+                      )}
+                      {visibleLedgerCols.notes && (
+                        <td className="px-2.5 py-2 print:px-2 print:py-1 text-xs text-stone-500 font-medium">
+                          {ledgerLeadingColSpan === 0 ? (language === 'ne' ? 'जम्मा' : 'Total') : ''}
+                        </td>
+                      )}
                       <td className="px-2.5 py-2 print:hidden"></td>
                     </tr>
                   </tfoot>
@@ -1572,75 +2156,194 @@ export default function Finance() {
           {/* VIEW 2: One-Click Item / Category Expense Breakdown Summary Table */}
           {viewMode === 'SUMMARY' && (
             <div className="overflow-x-auto print:overflow-visible">
-              <table className="w-full text-left border-collapse text-xs sm:text-sm print:text-[11px] [&_th]:border [&_th]:border-stone-200 [&_td]:border [&_td]:border-stone-200">
+              <table
+                style={{
+                  minWidth: `${summaryPrintableTotalWidth + (colWidths.summary_details ?? 96)}px`,
+                  ['--row-h' as string]: `${rowHeightPx}px`,
+                }}
+                className="finance-custom-table w-full text-left border-collapse text-xs sm:text-sm print:text-[11px] [&_th]:border [&_th]:border-stone-200 [&_td]:border [&_td]:border-stone-200"
+              >
+                <colgroup>
+                  {activeSummaryPrintableKeys.map((k) => {
+                    const w = colWidths[`summary_${k}`] ?? DEFAULT_COL_WIDTHS[`summary_${k}`] ?? 120;
+                    const pct = (w / Math.max(summaryPrintableTotalWidth, 1)) * 100;
+                    return (
+                      <col
+                        key={k}
+                        className="finance-custom-col"
+                        style={
+                          {
+                            '--col-px': `${w}px`,
+                            '--col-pct': `${pct.toFixed(2)}%`,
+                          } as React.CSSProperties
+                        }
+                      />
+                    );
+                  })}
+                  <col
+                    className="print:hidden"
+                    style={{ width: `${colWidths.summary_details ?? 96}px` }}
+                  />
+                </colgroup>
                 <thead>
                   <tr className="bg-stone-50 border-b border-stone-200 text-stone-600 font-semibold text-xs sm:text-sm print:text-[11px]">
-                    <th className="px-2.5 py-2 print:px-1.5 print:py-1 w-px whitespace-nowrap text-center">{t.sn}</th>
-                    <th className="px-3 py-2 print:px-2 print:py-1 whitespace-nowrap">
-                      {language === 'ne' ? 'सामग्री / शीर्षक' : 'Item / Sub-Category'}
-                    </th>
-                    <th className="px-3 py-2 print:px-2 print:py-1 whitespace-nowrap">
-                      {language === 'ne' ? 'मुख्य वर्ग' : 'Parent Category'}
-                    </th>
-                    <th className="px-3 py-2 print:px-2 print:py-1 text-center whitespace-nowrap">
-                      {language === 'ne' ? 'संख्या' : 'Count'}
-                    </th>
-                    <th className="px-3 py-2 print:px-2 print:py-1 text-right whitespace-nowrap text-rose-700">
-                      {language === 'ne' ? 'जम्मा खर्च (डेबिट)' : 'Total Expense (Dr.)'}
-                    </th>
-                    <th className="px-3 py-2 print:px-2 print:py-1 text-right whitespace-nowrap text-emerald-700">
-                      {language === 'ne' ? 'जम्मा आम्दानी/पूँजी (क्रेडिट)' : 'Total Credit (Cr.)'}
-                    </th>
-                    <th className="px-3 py-2 print:px-2 print:py-1 text-right whitespace-nowrap">
-                      {language === 'ne' ? 'खर्च %' : 'Share %'}
-                    </th>
-                    <th className="px-3 py-2 text-center whitespace-nowrap print:hidden">
-                      {language === 'ne' ? 'विवरण' : 'Details'}
+                    {visibleSummaryCols.sn && (
+                      <th className="relative px-2 py-2 print:px-1.5 print:py-1 text-center select-none overflow-hidden">
+                        <span className="block truncate">{t.sn}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'summary_sn')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, summary_sn: DEFAULT_COL_WIDTHS.summary_sn }))}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    {visibleSummaryCols.category && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 select-none overflow-hidden">
+                        <span className="block truncate">{language === 'ne' ? 'सामग्री / शीर्षक' : 'Item / Sub-Category'}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'summary_category')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, summary_category: DEFAULT_COL_WIDTHS.summary_category }))}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    {visibleSummaryCols.parentCategory && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 select-none overflow-hidden">
+                        <span className="block truncate">{language === 'ne' ? 'मुख्य वर्ग' : 'Parent Category'}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'summary_parentCategory')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, summary_parentCategory: DEFAULT_COL_WIDTHS.summary_parentCategory }))}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    {visibleSummaryCols.count && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 text-center select-none overflow-hidden">
+                        <span className="block truncate">{language === 'ne' ? 'संख्या' : 'Count'}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'summary_count')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, summary_count: DEFAULT_COL_WIDTHS.summary_count }))}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    {visibleSummaryCols.expense && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 text-right text-rose-700 select-none overflow-hidden">
+                        <span className="block truncate">{language === 'ne' ? 'जम्मा खर्च (डेबिट)' : 'Total Expense (Dr.)'}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'summary_expense')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, summary_expense: DEFAULT_COL_WIDTHS.summary_expense }))}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    {visibleSummaryCols.income && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 text-right text-emerald-700 select-none overflow-hidden">
+                        <span className="block truncate">{language === 'ne' ? 'जम्मा आम्दानी/पूँजी (क्रेडिट)' : 'Total Credit (Cr.)'}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'summary_income')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, summary_income: DEFAULT_COL_WIDTHS.summary_income }))}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    {visibleSummaryCols.share && (
+                      <th className="relative px-2.5 py-2 print:px-2 print:py-1 text-right select-none overflow-hidden">
+                        <span className="block truncate">{language === 'ne' ? 'खर्च %' : 'Share %'}</span>
+                        <div
+                          onMouseDown={(e) => startColResize(e, 'summary_share')}
+                          onDoubleClick={() => setColWidths((p) => ({ ...p, summary_share: DEFAULT_COL_WIDTHS.summary_share }))}
+                          className="print:hidden absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-emerald-500/50 active:bg-emerald-600 z-10"
+                        />
+                      </th>
+                    )}
+                    <th className="px-2.5 py-2 text-center select-none print:hidden">
+                      <span className="block truncate">{language === 'ne' ? 'विवरण' : 'Details'}</span>
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {categorySummaryRows.map((row, idx) => (
-                    <tr
-                      key={row.key}
-                      onClick={() => {
-                        setSelectedCategory(row.label);
-                        setViewMode('LEDGER');
-                      }}
-                      className="border-b border-stone-100 hover:bg-indigo-50/40 cursor-pointer print:border-stone-200 transition-colors"
-                    >
-                      <td className="px-2.5 py-1.5 print:px-1.5 print:py-1 text-center text-stone-600 tabular-nums">
-                        {idx + 1}
-                      </td>
-                      <td className="px-3 py-1.5 print:px-2 print:py-1 font-semibold text-stone-800 whitespace-nowrap">
-                        {row.label}
-                      </td>
-                      <td className="px-3 py-1.5 print:px-2 print:py-1 text-stone-500 whitespace-nowrap">
-                        {row.parentCategory || '-'}
-                      </td>
-                      <td className="px-3 py-1.5 print:px-2 print:py-1 text-center text-stone-700 tabular-nums whitespace-nowrap">
-                        {formatNumber(row.count)}
-                      </td>
-                      <td className="px-3 py-1.5 print:px-2 print:py-1 text-right font-bold text-rose-600 tabular-nums whitespace-nowrap">
-                        {row.expenseTotal > 0 ? formatCurrency(row.expenseTotal) : '-'}
-                      </td>
-                      <td className="px-3 py-1.5 print:px-2 print:py-1 text-right font-bold text-emerald-600 tabular-nums whitespace-nowrap">
-                        {row.incomeTotal > 0 ? formatCurrency(row.incomeTotal) : '-'}
-                      </td>
-                      <td className="px-3 py-1.5 print:px-2 print:py-1 text-right text-stone-600 tabular-nums whitespace-nowrap">
-                        {row.expenseTotal > 0 ? `${row.expenseSharePct}%` : '-'}
-                      </td>
-                      <td className="px-3 py-1.5 text-center whitespace-nowrap print:hidden">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-xs font-semibold">
-                          <Eye size={13} />
-                          <span>{language === 'ne' ? 'हेर्नुहोस्' : 'View'}</span>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {categorySummaryRows.map((row, idx) => {
+                    const rowDragHandle = (
+                      <div
+                        onMouseDown={startRowResize}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setRowHeightPx(DEFAULT_ROW_HEIGHT);
+                        }}
+                        title={
+                          language === 'ne'
+                            ? 'Row उचाइ घटाउन/बढाउन तल-माथि तान्नुहोस्'
+                            : 'Drag to resize row height'
+                        }
+                        className="print:hidden absolute left-0 right-0 bottom-0 h-1.5 cursor-row-resize hover:bg-emerald-500/45 transition-colors z-10"
+                      />
+                    );
+                    return (
+                      <tr
+                        key={row.key}
+                        onClick={() => {
+                          setSelectedCategory(row.label);
+                          setViewMode('LEDGER');
+                        }}
+                        className="finance-custom-row border-b border-stone-100 hover:bg-indigo-50/40 cursor-pointer print:border-stone-200 transition-colors"
+                      >
+                        {visibleSummaryCols.sn && (
+                          <td className="relative px-2 py-1 print:px-1.5 print:py-1 text-center text-stone-600 tabular-nums">
+                            {idx + 1}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        {visibleSummaryCols.category && (
+                          <td className="relative px-2.5 py-1 print:px-2 print:py-1 font-semibold text-stone-800 break-words whitespace-normal leading-snug">
+                            {row.label}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        {visibleSummaryCols.parentCategory && (
+                          <td className="relative px-2.5 py-1 print:px-2 print:py-1 text-stone-500 break-words whitespace-normal leading-snug">
+                            {row.parentCategory || '-'}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        {visibleSummaryCols.count && (
+                          <td className="relative px-2.5 py-1 print:px-2 print:py-1 text-center text-stone-700 tabular-nums whitespace-nowrap">
+                            {formatNumber(row.count)}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        {visibleSummaryCols.expense && (
+                          <td className="relative px-2.5 py-1 print:px-2 print:py-1 text-right font-bold text-rose-600 tabular-nums whitespace-nowrap">
+                            {row.expenseTotal > 0 ? formatCurrency(row.expenseTotal) : '-'}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        {visibleSummaryCols.income && (
+                          <td className="relative px-2.5 py-1 print:px-2 print:py-1 text-right font-bold text-emerald-600 tabular-nums whitespace-nowrap">
+                            {row.incomeTotal > 0 ? formatCurrency(row.incomeTotal) : '-'}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        {visibleSummaryCols.share && (
+                          <td className="relative px-2.5 py-1 print:px-2 print:py-1 text-right text-stone-600 tabular-nums whitespace-nowrap">
+                            {row.expenseTotal > 0 ? `${row.expenseSharePct}%` : '-'}
+                            {rowDragHandle}
+                          </td>
+                        )}
+                        <td className="relative px-2.5 py-1 text-center whitespace-nowrap print:hidden">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-xs font-semibold">
+                            <Eye size={13} />
+                            <span>{language === 'ne' ? 'हेर्नुहोस्' : 'View'}</span>
+                          </span>
+                          {rowDragHandle}
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {categorySummaryRows.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="p-8 text-center text-stone-500">
+                      <td colSpan={activeSummaryPrintableKeys.length + 1} className="p-8 text-center text-stone-500">
                         {t.noData}
                       </td>
                     </tr>
@@ -1649,20 +2352,30 @@ export default function Finance() {
                 {categorySummaryRows.length > 0 && (
                   <tfoot>
                     <tr className="bg-stone-100 font-bold text-stone-900 border-t-2 border-stone-300 text-xs sm:text-sm print:text-[11px]">
-                      <td colSpan={3} className="px-3 py-2 print:px-2 print:py-1 text-right whitespace-nowrap">
-                        {language === 'ne' ? 'जम्मा रकम (Total)' : 'Total'}
-                      </td>
-                      <td className="px-3 py-2 print:px-2 print:py-1 text-center tabular-nums whitespace-nowrap">
-                        {formatNumber(summaryGrandCount)}
-                      </td>
-                      <td className="px-3 py-2 print:px-2 print:py-1 text-right text-rose-700 tabular-nums whitespace-nowrap">
-                        {formatCurrency(summaryGrandExpense)}
-                      </td>
-                      <td className="px-3 py-2 print:px-2 print:py-1 text-right text-emerald-700 tabular-nums whitespace-nowrap">
-                        {formatCurrency(summaryGrandIncome)}
-                      </td>
-                      <td className="px-3 py-2 print:px-2 print:py-1 text-right tabular-nums whitespace-nowrap">100%</td>
-                      <td className="px-3 py-2 print:hidden"></td>
+                      {summaryLeadingColSpan > 0 && (
+                        <td colSpan={summaryLeadingColSpan} className="px-2.5 py-2 print:px-2 print:py-1 text-right whitespace-nowrap">
+                          {language === 'ne' ? 'जम्मा रकम (Total)' : 'Total'}
+                        </td>
+                      )}
+                      {visibleSummaryCols.count && (
+                        <td className="px-2.5 py-2 print:px-2 print:py-1 text-center tabular-nums whitespace-nowrap">
+                          {formatNumber(summaryGrandCount)}
+                        </td>
+                      )}
+                      {visibleSummaryCols.expense && (
+                        <td className="px-2.5 py-2 print:px-2 print:py-1 text-right text-rose-700 tabular-nums whitespace-nowrap">
+                          {formatCurrency(summaryGrandExpense)}
+                        </td>
+                      )}
+                      {visibleSummaryCols.income && (
+                        <td className="px-2.5 py-2 print:px-2 print:py-1 text-right text-emerald-700 tabular-nums whitespace-nowrap">
+                          {formatCurrency(summaryGrandIncome)}
+                        </td>
+                      )}
+                      {visibleSummaryCols.share && (
+                        <td className="px-2.5 py-2 print:px-2 print:py-1 text-right tabular-nums whitespace-nowrap">100%</td>
+                      )}
+                      <td className="px-2.5 py-2 print:hidden"></td>
                     </tr>
                   </tfoot>
                 )}
@@ -1765,48 +2478,80 @@ export default function Finance() {
                     )}
 
                     {pdfSummaryPages ? (
-                      <table className="w-full text-left border-collapse text-[11px] [&_th]:border [&_th]:border-stone-300 [&_td]:border [&_td]:border-stone-300">
+                      <table
+                        style={{ tableLayout: 'fixed' }}
+                        className="w-full text-left border-collapse text-[11px] [&_th]:border [&_th]:border-stone-300 [&_td]:border [&_td]:border-stone-300"
+                      >
+                        <colgroup>
+                          {activeSummaryPrintableKeys.map((k) => {
+                            const w = colWidths[`summary_${k}`] ?? DEFAULT_COL_WIDTHS[`summary_${k}`] ?? 120;
+                            const pct = (w / Math.max(summaryPrintableTotalWidth, 1)) * 100;
+                            return <col key={k} style={{ width: `${pct.toFixed(2)}%` }} />;
+                          })}
+                        </colgroup>
                         <thead>
                           <tr className="bg-stone-100 text-stone-700 font-semibold">
-                            <th className="px-1.5 py-1.5 w-px whitespace-nowrap text-center">{t.sn}</th>
-                            <th className="px-2 py-1.5 whitespace-nowrap">
-                              {language === 'ne' ? 'सामग्री / शीर्षक' : 'Item / Sub-Category'}
-                            </th>
-                            <th className="px-2 py-1.5 whitespace-nowrap">
-                              {language === 'ne' ? 'मुख्य वर्ग' : 'Parent Category'}
-                            </th>
-                            <th className="px-2 py-1.5 text-center whitespace-nowrap">
-                              {language === 'ne' ? 'संख्या' : 'Count'}
-                            </th>
-                            <th className="px-2 py-1.5 text-right whitespace-nowrap text-rose-700">
-                              {language === 'ne' ? 'जम्मा खर्च (डेबिट)' : 'Total Expense (Dr.)'}
-                            </th>
-                            <th className="px-2 py-1.5 text-right whitespace-nowrap text-emerald-700">
-                              {language === 'ne' ? 'जम्मा क्रेडिट' : 'Total Credit (Cr.)'}
-                            </th>
-                            <th className="px-2 py-1.5 text-right whitespace-nowrap">
-                              {language === 'ne' ? 'खर्च %' : 'Share %'}
-                            </th>
+                            {visibleSummaryCols.sn && <th className="px-1.5 py-1.5 text-center">{t.sn}</th>}
+                            {visibleSummaryCols.category && (
+                              <th className="px-2 py-1.5">
+                                {language === 'ne' ? 'सामग्री / शीर्षक' : 'Item / Sub-Category'}
+                              </th>
+                            )}
+                            {visibleSummaryCols.parentCategory && (
+                              <th className="px-2 py-1.5">
+                                {language === 'ne' ? 'मुख्य वर्ग' : 'Parent Category'}
+                              </th>
+                            )}
+                            {visibleSummaryCols.count && (
+                              <th className="px-2 py-1.5 text-center">{language === 'ne' ? 'संख्या' : 'Count'}</th>
+                            )}
+                            {visibleSummaryCols.expense && (
+                              <th className="px-2 py-1.5 text-right text-rose-700">
+                                {language === 'ne' ? 'जम्मा खर्च (डेबिट)' : 'Total Expense (Dr.)'}
+                              </th>
+                            )}
+                            {visibleSummaryCols.income && (
+                              <th className="px-2 py-1.5 text-right text-emerald-700">
+                                {language === 'ne' ? 'जम्मा क्रेडिट' : 'Total Credit (Cr.)'}
+                              </th>
+                            )}
+                            {visibleSummaryCols.share && (
+                              <th className="px-2 py-1.5 text-right">{language === 'ne' ? 'खर्च %' : 'Share %'}</th>
+                            )}
                           </tr>
                         </thead>
                         <tbody>
                           {(pageRows as CategorySummaryRow[]).map((row, rowIdx) => {
                             const globalIdx = startIndex + rowIdx;
                             return (
-                              <tr key={row.key} className="bg-white">
-                                <td className="px-1.5 py-1.5 text-center text-stone-600 tabular-nums">{globalIdx + 1}</td>
-                                <td className="px-2 py-1.5 font-semibold text-stone-800 whitespace-nowrap">{row.label}</td>
-                                <td className="px-2 py-1.5 text-stone-600 whitespace-nowrap">{row.parentCategory || '-'}</td>
-                                <td className="px-2 py-1.5 text-center text-stone-700 tabular-nums">{formatNumber(row.count)}</td>
-                                <td className="px-2 py-1.5 text-right font-semibold text-rose-600 tabular-nums whitespace-nowrap">
-                                  {row.expenseTotal > 0 ? formatCurrency(row.expenseTotal) : '-'}
-                                </td>
-                                <td className="px-2 py-1.5 text-right font-semibold text-emerald-600 tabular-nums whitespace-nowrap">
-                                  {row.incomeTotal > 0 ? formatCurrency(row.incomeTotal) : '-'}
-                                </td>
-                                <td className="px-2 py-1.5 text-right text-stone-600 tabular-nums whitespace-nowrap">
-                                  {row.expenseTotal > 0 ? `${row.expenseSharePct}%` : '-'}
-                                </td>
+                              <tr key={row.key} style={{ height: `${rowHeightPx}px` }} className="bg-white">
+                                {visibleSummaryCols.sn && (
+                                  <td className="px-1.5 py-1 text-center text-stone-600 tabular-nums">{globalIdx + 1}</td>
+                                )}
+                                {visibleSummaryCols.category && (
+                                  <td className="px-2 py-1 font-semibold text-stone-800 break-words leading-snug">{row.label}</td>
+                                )}
+                                {visibleSummaryCols.parentCategory && (
+                                  <td className="px-2 py-1 text-stone-600 break-words leading-snug">{row.parentCategory || '-'}</td>
+                                )}
+                                {visibleSummaryCols.count && (
+                                  <td className="px-2 py-1 text-center text-stone-700 tabular-nums">{formatNumber(row.count)}</td>
+                                )}
+                                {visibleSummaryCols.expense && (
+                                  <td className="px-2 py-1 text-right font-semibold text-rose-600 tabular-nums whitespace-nowrap">
+                                    {row.expenseTotal > 0 ? formatCurrency(row.expenseTotal) : '-'}
+                                  </td>
+                                )}
+                                {visibleSummaryCols.income && (
+                                  <td className="px-2 py-1 text-right font-semibold text-emerald-600 tabular-nums whitespace-nowrap">
+                                    {row.incomeTotal > 0 ? formatCurrency(row.incomeTotal) : '-'}
+                                  </td>
+                                )}
+                                {visibleSummaryCols.share && (
+                                  <td className="px-2 py-1 text-right text-stone-600 tabular-nums whitespace-nowrap">
+                                    {row.expenseTotal > 0 ? `${row.expenseSharePct}%` : '-'}
+                                  </td>
+                                )}
                               </tr>
                             );
                           })}
@@ -1814,47 +2559,73 @@ export default function Finance() {
                         {isLast && categorySummaryRows.length > 0 && (
                           <tfoot>
                             <tr className="bg-stone-100 font-bold text-stone-900">
-                              <td colSpan={3} className="px-2 py-1.5 text-right whitespace-nowrap">
-                                {language === 'ne' ? 'जम्मा रकम (Total)' : 'Total'}
-                              </td>
-                              <td className="px-2 py-1.5 text-center tabular-nums">{formatNumber(summaryGrandCount)}</td>
-                              <td className="px-2 py-1.5 text-right text-rose-700 tabular-nums whitespace-nowrap">
-                                {formatCurrency(summaryGrandExpense)}
-                              </td>
-                              <td className="px-2 py-1.5 text-right text-emerald-700 tabular-nums whitespace-nowrap">
-                                {formatCurrency(summaryGrandIncome)}
-                              </td>
-                              <td className="px-2 py-1.5 text-right tabular-nums">100%</td>
+                              {summaryLeadingColSpan > 0 && (
+                                <td colSpan={summaryLeadingColSpan} className="px-2 py-1.5 text-right whitespace-nowrap">
+                                  {language === 'ne' ? 'जम्मा रकम (Total)' : 'Total'}
+                                </td>
+                              )}
+                              {visibleSummaryCols.count && (
+                                <td className="px-2 py-1.5 text-center tabular-nums">{formatNumber(summaryGrandCount)}</td>
+                              )}
+                              {visibleSummaryCols.expense && (
+                                <td className="px-2 py-1.5 text-right text-rose-700 tabular-nums whitespace-nowrap">
+                                  {formatCurrency(summaryGrandExpense)}
+                                </td>
+                              )}
+                              {visibleSummaryCols.income && (
+                                <td className="px-2 py-1.5 text-right text-emerald-700 tabular-nums whitespace-nowrap">
+                                  {formatCurrency(summaryGrandIncome)}
+                                </td>
+                              )}
+                              {visibleSummaryCols.share && (
+                                <td className="px-2 py-1.5 text-right tabular-nums">100%</td>
+                              )}
                             </tr>
                           </tfoot>
                         )}
                       </table>
                     ) : (
-                      <table className="w-full text-left border-collapse text-[11px] [&_th]:border [&_th]:border-stone-300 [&_td]:border [&_td]:border-stone-300">
+                      <table
+                        style={{ tableLayout: 'fixed' }}
+                        className="w-full text-left border-collapse text-[11px] [&_th]:border [&_th]:border-stone-300 [&_td]:border [&_td]:border-stone-300"
+                      >
+                        <colgroup>
+                          {activeLedgerPrintableKeys.map((k) => {
+                            const w = colWidths[`ledger_${k}`] ?? DEFAULT_COL_WIDTHS[`ledger_${k}`] ?? 120;
+                            const pct = (w / Math.max(ledgerPrintableTotalWidth, 1)) * 100;
+                            return <col key={k} style={{ width: `${pct.toFixed(2)}%` }} />;
+                          })}
+                        </colgroup>
                         <thead>
                           <tr className="bg-stone-100 text-stone-700 font-semibold">
-                            <th className="px-1.5 py-1.5 w-px whitespace-nowrap text-center">{t.sn}</th>
-                            <th className="px-2 py-1.5 w-px whitespace-nowrap">{t.dateBS}</th>
-                            <th className="px-2 py-1.5 whitespace-nowrap">
-                              {language === 'ne' ? 'सामग्री / उप-वर्ग' : 'Item / Sub-Category'}
-                            </th>
-                            <th className="px-2 py-1.5 whitespace-nowrap">{t.partyOrPartner || 'Party / Partner'}</th>
-                            <th className="px-2 py-1.5 whitespace-nowrap">{language === 'ne' ? 'खाता' : 'Account'}</th>
+                            {visibleLedgerCols.sn && <th className="px-1.5 py-1.5 text-center">{t.sn}</th>}
+                            {visibleLedgerCols.date && <th className="px-2 py-1.5">{t.dateBS}</th>}
+                            {visibleLedgerCols.category && (
+                              <th className="px-2 py-1.5">
+                                {language === 'ne' ? 'सामग्री / उप-वर्ग' : 'Item / Sub-Category'}
+                              </th>
+                            )}
+                            {visibleLedgerCols.party && <th className="px-2 py-1.5">{t.partyOrPartner || 'Party / Partner'}</th>}
+                            {visibleLedgerCols.account && <th className="px-2 py-1.5">{language === 'ne' ? 'खाता' : 'Account'}</th>}
                             {activeTab === 'ALL' ? (
                               <>
-                                <th className="px-2 py-1.5 text-right whitespace-nowrap text-rose-700">
-                                  {language === 'ne' ? 'डेबिट (खर्च)' : 'Debit (Dr.)'}
-                                </th>
-                                <th className="px-2 py-1.5 text-right whitespace-nowrap text-emerald-700">
-                                  {language === 'ne' ? 'क्रेडिट (आम्दानी/पूँजी)' : 'Credit (Cr.)'}
-                                </th>
+                                {visibleLedgerCols.debit && (
+                                  <th className="px-2 py-1.5 text-right text-rose-700">
+                                    {language === 'ne' ? 'डेबिट (खर्च)' : 'Debit (Dr.)'}
+                                  </th>
+                                )}
+                                {visibleLedgerCols.credit && (
+                                  <th className="px-2 py-1.5 text-right text-emerald-700">
+                                    {language === 'ne' ? 'क्रेडिट (आम्दानी/पूँजी)' : 'Credit (Cr.)'}
+                                  </th>
+                                )}
                               </>
                             ) : (
-                              <th className="px-2 py-1.5 text-right whitespace-nowrap">{t.amount}</th>
+                              visibleLedgerCols.amount && <th className="px-2 py-1.5 text-right">{t.amount}</th>
                             )}
-                            <th className="px-2 py-1.5 whitespace-nowrap">
-                              {language === 'ne' ? 'कैफियत' : 'Remarks / Notes'}
-                            </th>
+                            {visibleLedgerCols.notes && (
+                              <th className="px-2 py-1.5">{language === 'ne' ? 'कैफियत' : 'Remarks / Notes'}</th>
+                            )}
                           </tr>
                         </thead>
                         <tbody>
@@ -1864,68 +2635,86 @@ export default function Finance() {
                             const isCredit = tx.type === 'INCOME' || tx.type === 'CAPITAL_INFLOW';
                             const info = getPartyOrPartnerInfo(tx);
                             return (
-                              <tr key={tx.id || globalIdx} className="bg-white">
-                                <td className="px-1.5 py-1.5 w-px whitespace-nowrap text-center text-stone-600 tabular-nums">
-                                  {globalIdx + 1}
-                                </td>
-                                <td className="px-2 py-1.5 w-px whitespace-nowrap text-stone-600 tabular-nums">
-                                  {formatDate(tx.dateBS)}
-                                </td>
-                                <td className="px-2 py-1.5 whitespace-nowrap text-stone-800 font-medium">
-                                  {tx.subCategory || tx.category}
-                                </td>
-                                <td className="px-2 py-1.5 whitespace-nowrap text-stone-700">
-                                  {info ? (
-                                    <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                                      <span className="font-semibold text-stone-900">{info.name}</span>
-                                      <span
-                                        className={`text-[9px] px-1 py-0.5 leading-none rounded border font-medium ${info.badgeColor}`}
-                                      >
-                                        {info.badgeLabel}
-                                      </span>
-                                    </span>
-                                  ) : (
-                                    <span className="text-stone-400">-</span>
-                                  )}
-                                </td>
-                                <td className="px-2 py-1.5 whitespace-nowrap text-stone-600">
-                                  {getAccountName(tx.accountId, tx.paymentMethod)}
-                                </td>
-                                {activeTab === 'ALL' ? (
-                                  <>
-                                    <td className="px-2 py-1.5 text-right font-semibold tabular-nums whitespace-nowrap text-rose-600">
-                                      {isDebit ? formatCurrency(tx.amount) : '-'}
-                                    </td>
-                                    <td
-                                      className={`px-2 py-1.5 text-right font-semibold tabular-nums whitespace-nowrap ${
-                                        tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-emerald-600'
-                                      }`}
-                                    >
-                                      {isCredit ? formatCurrency(tx.amount) : '-'}
-                                    </td>
-                                  </>
-                                ) : (
-                                  <td
-                                    className={`px-2 py-1.5 text-right font-semibold tabular-nums whitespace-nowrap ${
-                                      tx.type === 'INCOME'
-                                        ? 'text-emerald-600'
-                                        : tx.type === 'CAPITAL_INFLOW'
-                                        ? 'text-indigo-600'
-                                        : 'text-rose-600'
-                                    }`}
-                                  >
-                                    {formatCurrency(tx.amount)}
+                              <tr key={tx.id || globalIdx} style={{ height: `${rowHeightPx}px` }} className="bg-white">
+                                {visibleLedgerCols.sn && (
+                                  <td className="px-1.5 py-1 text-center text-stone-600 tabular-nums">
+                                    {globalIdx + 1}
                                   </td>
                                 )}
-                                <td className="px-2 py-1.5 text-stone-600 max-w-[160px] leading-tight">
-                                  {tx.notes || '-'}
-                                </td>
+                                {visibleLedgerCols.date && (
+                                  <td className="px-2 py-1 whitespace-nowrap text-stone-600 tabular-nums">
+                                    {formatDate(tx.dateBS)}
+                                  </td>
+                                )}
+                                {visibleLedgerCols.category && (
+                                  <td className="px-2 py-1 break-words leading-snug text-stone-800 font-medium">
+                                    {tx.subCategory || tx.category}
+                                  </td>
+                                )}
+                                {visibleLedgerCols.party && (
+                                  <td className="px-2 py-1 break-words leading-snug text-stone-700">
+                                    {info ? (
+                                      <span className="inline-flex flex-wrap items-center gap-1">
+                                        <span className="font-semibold text-stone-900">{info.name}</span>
+                                        <span
+                                          className={`text-[9px] px-1 py-0.5 leading-none rounded border font-medium ${info.badgeColor}`}
+                                        >
+                                          {info.badgeLabel}
+                                        </span>
+                                      </span>
+                                    ) : (
+                                      <span className="text-stone-400">-</span>
+                                    )}
+                                  </td>
+                                )}
+                                {visibleLedgerCols.account && (
+                                  <td className="px-2 py-1 break-words leading-snug text-stone-600">
+                                    {getAccountName(tx.accountId, tx.paymentMethod)}
+                                  </td>
+                                )}
+                                {activeTab === 'ALL' ? (
+                                  <>
+                                    {visibleLedgerCols.debit && (
+                                      <td className="px-2 py-1 text-right font-semibold tabular-nums whitespace-nowrap text-rose-600">
+                                        {isDebit ? formatCurrency(tx.amount) : '-'}
+                                      </td>
+                                    )}
+                                    {visibleLedgerCols.credit && (
+                                      <td
+                                        className={`px-2 py-1 text-right font-semibold tabular-nums whitespace-nowrap ${
+                                          tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-emerald-600'
+                                        }`}
+                                      >
+                                        {isCredit ? formatCurrency(tx.amount) : '-'}
+                                      </td>
+                                    )}
+                                  </>
+                                ) : (
+                                  visibleLedgerCols.amount && (
+                                    <td
+                                      className={`px-2 py-1 text-right font-semibold tabular-nums whitespace-nowrap ${
+                                        tx.type === 'INCOME'
+                                          ? 'text-emerald-600'
+                                          : tx.type === 'CAPITAL_INFLOW'
+                                          ? 'text-indigo-600'
+                                          : 'text-rose-600'
+                                      }`}
+                                    >
+                                      {formatCurrency(tx.amount)}
+                                    </td>
+                                  )
+                                )}
+                                {visibleLedgerCols.notes && (
+                                  <td className="px-2 py-1 text-stone-700 break-words leading-snug">
+                                    {tx.notes || '-'}
+                                  </td>
+                                )}
                               </tr>
                             );
                           })}
                           {pageRows.length === 0 && (
                             <tr>
-                              <td colSpan={activeTab === 'ALL' ? 8 : 7} className="p-6 text-center text-stone-500">
+                              <td colSpan={activeLedgerPrintableKeys.length} className="p-6 text-center text-stone-500">
                                 {t.noData}
                               </td>
                             </tr>
@@ -1934,32 +2723,40 @@ export default function Finance() {
                         {isLast && filteredTx.length > 0 && (
                           <tfoot>
                             <tr className="bg-stone-100 font-bold text-stone-900">
-                              <td colSpan={5} className="px-2 py-1.5 text-right whitespace-nowrap">
-                                {language === 'ne' ? 'जम्मा रकम (Total)' : 'Total'}
-                              </td>
-                              {activeTab === 'ALL' ? (
-                                <>
-                                  <td className="px-2 py-1.5 text-right text-rose-700 tabular-nums whitespace-nowrap">
-                                    {formatCurrency(filteredDebitTotal)}
-                                  </td>
-                                  <td className="px-2 py-1.5 text-right text-emerald-700 tabular-nums whitespace-nowrap">
-                                    {formatCurrency(filteredCreditTotal)}
-                                  </td>
-                                </>
-                              ) : (
-                                <td
-                                  className={`px-2 py-1.5 text-right tabular-nums whitespace-nowrap ${
-                                    activeTab === 'INCOME'
-                                      ? 'text-emerald-700'
-                                      : activeTab === 'EXPENSE'
-                                      ? 'text-rose-700'
-                                      : 'text-indigo-700'
-                                  }`}
-                                >
-                                  {formatCurrency(filteredAmountTotal)}
+                              {ledgerLeadingColSpan > 0 && (
+                                <td colSpan={ledgerLeadingColSpan} className="px-2 py-1.5 text-right whitespace-nowrap">
+                                  {language === 'ne' ? 'जम्मा रकम (Total)' : 'Total'}
                                 </td>
                               )}
-                              <td className="px-2 py-1.5"></td>
+                              {activeTab === 'ALL' ? (
+                                <>
+                                  {visibleLedgerCols.debit && (
+                                    <td className="px-2 py-1.5 text-right text-rose-700 tabular-nums whitespace-nowrap">
+                                      {formatCurrency(filteredDebitTotal)}
+                                    </td>
+                                  )}
+                                  {visibleLedgerCols.credit && (
+                                    <td className="px-2 py-1.5 text-right text-emerald-700 tabular-nums whitespace-nowrap">
+                                      {formatCurrency(filteredCreditTotal)}
+                                    </td>
+                                  )}
+                                </>
+                              ) : (
+                                visibleLedgerCols.amount && (
+                                  <td
+                                    className={`px-2 py-1.5 text-right tabular-nums whitespace-nowrap ${
+                                      activeTab === 'INCOME'
+                                        ? 'text-emerald-700'
+                                        : activeTab === 'EXPENSE'
+                                        ? 'text-rose-700'
+                                        : 'text-indigo-700'
+                                    }`}
+                                  >
+                                    {formatCurrency(filteredAmountTotal)}
+                                  </td>
+                                )
+                              )}
+                              {visibleLedgerCols.notes && <td className="px-2 py-1.5"></td>}
                             </tr>
                           </tfoot>
                         )}

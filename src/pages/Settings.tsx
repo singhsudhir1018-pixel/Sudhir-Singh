@@ -4,7 +4,8 @@ import FarmProfile from '../components/FarmProfile';
 import CategoryManagement from '../components/CategoryManagement';
 import { useAppStore, AppGeneralPreferences, DEFAULT_PREFERENCES } from '../store';
 import { translations } from '../lib/translations';
-import { Save, Upload, Tags, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
+import { Save, Upload, Tags, CheckCircle, AlertTriangle, Loader2, Smartphone } from 'lucide-react';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db, storage } from '../lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
@@ -441,6 +442,55 @@ export default function Settings() {
                 </button>
               </div>
             </form>
+
+            {/* Mobile & Android App Install Section */}
+            <div className="mt-8 pt-6 border-t border-stone-200">
+              <div className="bg-gradient-to-br from-emerald-50 to-stone-50 border border-emerald-200 rounded-2xl p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2.5 bg-emerald-600 text-white rounded-xl shrink-0">
+                      <Smartphone size={22} />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-stone-900">
+                        {language === 'ne' ? 'Android र मोबाइल एप इन्स्टल (Easy Install)' : 'Android & Mobile App Installation'}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-stone-600 mt-0.5">
+                        {language === 'ne'
+                          ? 'यो एपलाई Android मोबाइलमा बिना झन्झट सिधै App जस्तै इन्स्टल गर्न वा APK बनाउन तलको विकल्प प्रयोग गर्नुहोस्।'
+                          : 'Install directly on Android/iOS as a standalone app with offline sync, or build a native APK.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="shrink-0">
+                    <PWAInstallButton variant="settings" />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-stone-700">
+                  <div className="bg-white p-3.5 rounded-xl border border-stone-200 space-y-1">
+                    <p className="font-bold text-emerald-800">
+                      {language === 'ne' ? '१. सोझै मोबाइलमा इन्स्टल (सबैभन्दा सजिलो - PWA)' : '1. Direct Mobile Install (Fastest - PWA)'}
+                    </p>
+                    <p className="leading-relaxed">
+                      {language === 'ne'
+                        ? 'Android Chrome बाट एप खोल्दा माथि देखिने "एप इन्स्टल" बटन वा Chrome को ⋮ मेनु → "Install app / Add to Home screen" थिच्नुहोस्। अफलाइनमा पनि चल्छ।'
+                        : 'Open in Android Chrome and tap "Install App" in the top bar (or Chrome ⋮ menu → Install app). Works full-screen with offline sync.'}
+                    </p>
+                  </div>
+                  <div className="bg-white p-3.5 rounded-xl border border-stone-200 space-y-1">
+                    <p className="font-bold text-stone-800">
+                      {language === 'ne' ? '२. APK / Play Store फाइल बनाउने (Capacitor)' : '2. Native APK / Play Store Build (Capacitor)'}
+                    </p>
+                    <p className="leading-relaxed">
+                      {language === 'ne'
+                        ? 'APK बनाउन प्रोजेक्टमा Capacitor तयार छ: npm run build → npx cap add android → npx cap sync android → npx cap open android बाट Android Studio मा Build APK गर्नुहोस्।'
+                        : 'Capacitor Android is pre-configured: run npm run build, npx cap add android, npx cap sync android, then npx cap open android to generate APK/AAB.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 

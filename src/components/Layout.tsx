@@ -13,6 +13,7 @@ import {
   Images, Bird, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export default function Layout() {
   const isOnline = useNetworkStatus();
@@ -369,6 +370,9 @@ export default function Layout() {
           </div>
           
           <div className="flex items-center space-x-2 lg:space-x-4">
+            {/* Install App Button (Mobile / PWA) */}
+            <PWAInstallButton variant="header" />
+
             {/* Status Indicator (Desktop only) */}
             <div className="hidden lg:flex items-center space-x-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-stone-100 border border-stone-200/50">
               <div className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-amber-500'}`}></div>
