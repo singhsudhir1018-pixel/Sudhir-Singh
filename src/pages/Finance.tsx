@@ -1009,8 +1009,8 @@ export default function Finance() {
 
         {/* Main Report Card */}
         <div className="bg-white rounded-2xl border border-stone-200 shadow-sm print:shadow-none print:border-stone-300 print:rounded-none overflow-visible">
-          {/* Card Header: View Mode Switcher + Transaction Type Tabs */}
-          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 p-4 sm:p-5 print:px-3 print:py-2 border-b border-stone-200 bg-stone-50/70 rounded-t-2xl print:rounded-none">
+          {/* Card Header: View Mode Switcher + Transaction Type Tabs (Screen only) */}
+          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 p-4 sm:p-5 border-b border-stone-200 bg-stone-50/70 rounded-t-2xl print:hidden">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -1412,6 +1412,9 @@ export default function Finance() {
                     ) : (
                       <th className="px-3 py-2 print:px-2 print:py-1 text-right whitespace-nowrap">{t.amount}</th>
                     )}
+                    <th className="px-3 py-2 print:px-2 print:py-1 whitespace-nowrap">
+                      {language === 'ne' ? 'कैफियत' : 'Remarks / Notes'}
+                    </th>
                     <th className="px-2.5 py-2 text-center whitespace-nowrap print:hidden">{t.actions || 'Actions'}</th>
                   </tr>
                 </thead>
@@ -1475,6 +1478,12 @@ export default function Finance() {
                             {formatCurrency(tx.amount)}
                           </td>
                         )}
+                        <td
+                          className="px-3 py-1.5 print:px-2 print:py-1 text-stone-600 max-w-[200px] truncate print:max-w-[160px] print:whitespace-normal print:leading-tight"
+                          title={tx.notes || ''}
+                        >
+                          {tx.notes ? tx.notes : <span className="text-stone-300">-</span>}
+                        </td>
                         <td className="px-2.5 py-1 text-center whitespace-nowrap print:hidden">
                           <div className="inline-flex justify-center items-center space-x-1">
                             <button
@@ -1517,7 +1526,7 @@ export default function Finance() {
                   })}
                   {filteredTx.length === 0 && (
                     <tr>
-                      <td colSpan={activeTab === 'ALL' ? 8 : 7} className="p-8 text-center text-stone-500">
+                      <td colSpan={activeTab === 'ALL' ? 9 : 8} className="p-8 text-center text-stone-500">
                         {t.noData}
                       </td>
                     </tr>
@@ -1551,6 +1560,7 @@ export default function Finance() {
                           {formatCurrency(filteredAmountTotal)}
                         </td>
                       )}
+                      <td className="px-3 py-2 print:px-2 print:py-1"></td>
                       <td className="px-2.5 py-2 print:hidden"></td>
                     </tr>
                   </tfoot>
@@ -1842,6 +1852,9 @@ export default function Finance() {
                             ) : (
                               <th className="px-2 py-1.5 text-right whitespace-nowrap">{t.amount}</th>
                             )}
+                            <th className="px-2 py-1.5 whitespace-nowrap">
+                              {language === 'ne' ? 'कैफियत' : 'Remarks / Notes'}
+                            </th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1904,12 +1917,15 @@ export default function Finance() {
                                     {formatCurrency(tx.amount)}
                                   </td>
                                 )}
+                                <td className="px-2 py-1.5 text-stone-600 max-w-[160px] leading-tight">
+                                  {tx.notes || '-'}
+                                </td>
                               </tr>
                             );
                           })}
                           {pageRows.length === 0 && (
                             <tr>
-                              <td colSpan={activeTab === 'ALL' ? 7 : 6} className="p-6 text-center text-stone-500">
+                              <td colSpan={activeTab === 'ALL' ? 8 : 7} className="p-6 text-center text-stone-500">
                                 {t.noData}
                               </td>
                             </tr>
@@ -1943,6 +1959,7 @@ export default function Finance() {
                                   {formatCurrency(filteredAmountTotal)}
                                 </td>
                               )}
+                              <td className="px-2 py-1.5"></td>
                             </tr>
                           </tfoot>
                         )}
