@@ -10,7 +10,7 @@ import {
   LayoutDashboard, Receipt, Package, Settings as SettingsIcon, LogOut, 
   Languages, Users, Map as MapIcon, UserCircle, CheckSquare, PieChart, 
   Landmark, ChevronDown, Menu, X, Plus, Search, Command, Activity, Sun, Moon,
-  Images, Bird
+  Images, Bird, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -37,9 +37,28 @@ export default function Layout() {
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('agri_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [isCmdPaletteOpen, setIsCmdPaletteOpen] = useState(false);
   const [isFabOpen, setIsFabOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+
+  const toggleSidebarCollapse = () => {
+    setIsSidebarCollapsed(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('agri_sidebar_collapsed', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
   
   const dropdownRef = useRef<HTMLDivElement>(null);
   
@@ -165,60 +184,123 @@ export default function Layout() {
         )}
       </AnimatePresence>
 
-      {/* Sidebar Desktop */}
-      <aside className={`w-[82vw] max-w-72 lg:w-72 bg-emerald-800 border-r border-emerald-900/50 flex flex-col print:hidden ${isMobileMenuOpen ? 'fixed inset-y-0 left-0 z-50 shadow-2xl' : 'hidden lg:flex'}`}>
-        <div className="p-6">
-          <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-bold text-white">
-              {t.appTitle}
-            </h1>
-            {isMobileMenuOpen && (
-              <button onClick={() => setIsMobileMenuOpen(false)} className="lg:hidden p-2 text-emerald-200 hover:bg-emerald-700 rounded-xl">
-                <X size={20} />
-              </button>
-            )}
-          </div>
-          {farmName && (
-            <div className="mt-2 inline-flex items-center space-x-1.5 px-2.5 py-1 bg-emerald-900/40 text-emerald-100 rounded-lg text-xs font-semibold border border-emerald-700/50 max-w-full">
-              {farmLogo ? (
-                <img src={farmLogo} alt="Logo" className="w-4 h-4 rounded-full object-cover shrink-0" />
+      {/* Sidebar Desktop & Mobile Drawer */}
+      {(() => {
+        const collapsed = isSidebarCollapsed && !isMobileMenuOpen;
+        return (
+          <aside
+            className={`${
+              collapsed ? 'lg:w-20' : 'w-[82vw] max-w-72 lg:w-72'
+            } bg-emerald-800 border-r border-emerald-900/50 flex flex-col transition-all duration-200 print:hidden ${
+              isMobileMenuOpen ? 'fixed inset-y-0 left-0 z-50 shadow-2xl' : 'hidden lg:flex'
+            }`}
+          >
+            <div className={collapsed ? 'py-4 px-2 flex flex-col items-center gap-3' : 'p-6'}>
+              {collapsed ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={toggleSidebarCollapse}
+                    title={language === 'ne' ? 'मेनु देखाउनुहोस्' : 'Expand Sidebar'}
+                    className="w-11 h-11 rounded-full bg-emerald-900/60 hover:bg-emerald-700 text-white border border-emerald-600/60 flex items-center justify-center transition-colors shadow-sm"
+                  >
+                    {farmLogo ? (
+                      <img src={farmLogo} alt={farmName || 'Logo'} className="w-8 h-8 rounded-full object-cover" />
+                    ) : (
+                      <PanelLeftOpen size={20} />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleSidebarCollapse}
+                    title={language === 'ne' ? 'मेनु खोल्नुहोस्' : 'Show Menu Labels'}
+                    className="w-8 h-8 rounded-full bg-emerald-700/40 hover:bg-emerald-700 text-emerald-100 flex items-center justify-center transition-colors"
+                  >
+                    <PanelLeftOpen size={15} />
+                  </button>
+                </>
               ) : (
-                <MapIcon size={12} className="shrink-0" />
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <h1 className="text-2xl font-bold text-white truncate">
+                      {t.appTitle}
+                    </h1>
+                    <button
+                      type="button"
+                      onClick={toggleSidebarCollapse}
+                      title={language === 'ne' ? 'मेनु सानो बनाउनुहोस् (Logo मात्र)' : 'Collapse Sidebar (Icons Only)'}
+                      className="hidden lg:inline-flex p-2 text-emerald-100 hover:text-white hover:bg-emerald-700/70 rounded-full transition-colors shrink-0"
+                    >
+                      <PanelLeftClose size={19} />
+                    </button>
+                    {isMobileMenuOpen && (
+                      <button onClick={() => setIsMobileMenuOpen(false)} className="lg:hidden p-2 text-emerald-200 hover:bg-emerald-700 rounded-xl shrink-0">
+                        <X size={20} />
+                      </button>
+                    )}
+                  </div>
+                  {farmName && (
+                    <div className="mt-2 inline-flex items-center space-x-1.5 px-2.5 py-1 bg-emerald-900/40 text-emerald-100 rounded-lg text-xs font-semibold border border-emerald-700/50 max-w-full">
+                      {farmLogo ? (
+                        <img src={farmLogo} alt="Logo" className="w-4 h-4 rounded-full object-cover shrink-0" />
+                      ) : (
+                        <MapIcon size={12} className="shrink-0" />
+                      )}
+                      <span className="truncate">{farmName}</span>
+                    </div>
+                  )}
+                </>
               )}
-              <span className="truncate">{farmName}</span>
             </div>
-          )}
-        </div>
 
-        <nav className="flex-1 px-4 space-y-1 overflow-y-auto pb-4">
-          {navItems.map((item) => {
-            const isActive = location.pathname === item.path;
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.path}
-                to={item.path}
-                onClick={() => setIsMobileMenuOpen(false)}
-                className="block relative"
-              >
-                {isActive && (
-                  <motion.div 
-                    layoutId="activeNavIndicator"
-                    className="absolute inset-0 bg-emerald-900/60 rounded-xl border border-emerald-700/50"
-                    transition={{ type: "spring", stiffness: 300, damping: 30 }}
-                  />
-                )}
-                <div className={`relative flex items-center space-x-3 px-4 py-3 rounded-xl transition-colors ${
-                  isActive ? 'text-white font-semibold' : 'text-emerald-100/70 hover:text-white hover:bg-emerald-700/50'
-                }`}>
-                  <Icon size={20} className={isActive ? 'text-white' : 'opacity-80'} />
-                  <span className="text-sm">{item.label}</span>
-                </div>
-              </Link>
-            );
-          })}
-        </nav>
-      </aside>
+            <nav className={`flex-1 overflow-y-auto pb-4 ${collapsed ? 'px-2 space-y-2 flex flex-col items-center' : 'px-4 space-y-1'}`}>
+              {navItems.map((item) => {
+                const isActive = location.pathname === item.path;
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.path}
+                    to={item.path}
+                    title={collapsed ? item.label : undefined}
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className={`block relative ${collapsed ? 'w-11 h-11' : ''}`}
+                  >
+                    {isActive && (
+                      <motion.div
+                        layoutId="activeNavIndicator"
+                        className={`absolute inset-0 bg-emerald-900/70 border border-emerald-500/60 shadow-sm ${
+                          collapsed ? 'rounded-full' : 'rounded-xl'
+                        }`}
+                        transition={{ type: "spring", stiffness: 300, damping: 30 }}
+                      />
+                    )}
+                    {collapsed ? (
+                      <div
+                        className={`relative w-11 h-11 rounded-full flex items-center justify-center transition-colors ${
+                          isActive
+                            ? 'text-white'
+                            : 'bg-emerald-700/35 text-emerald-100/85 hover:text-white hover:bg-emerald-700/75 border border-emerald-600/30'
+                        }`}
+                      >
+                        <Icon size={20} className={isActive ? 'text-white' : 'opacity-90'} />
+                      </div>
+                    ) : (
+                      <div
+                        className={`relative flex items-center space-x-3 px-4 py-3 rounded-xl transition-colors ${
+                          isActive ? 'text-white font-semibold' : 'text-emerald-100/70 hover:text-white hover:bg-emerald-700/50'
+                        }`}
+                      >
+                        <Icon size={20} className={isActive ? 'text-white' : 'opacity-80'} />
+                        <span className="text-sm">{item.label}</span>
+                      </div>
+                    )}
+                  </Link>
+                );
+              })}
+            </nav>
+          </aside>
+        );
+      })()}
 
       {/* Mobile Overlay */}
       <AnimatePresence>
@@ -240,6 +322,22 @@ export default function Layout() {
           <div className="flex items-center space-x-3">
             <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="lg:hidden p-2 -ml-2 text-stone-600 hover:bg-stone-100 rounded-xl transition-colors">
               <Menu size={24} />
+            </button>
+            <button
+              type="button"
+              onClick={toggleSidebarCollapse}
+              title={
+                isSidebarCollapsed
+                  ? language === 'ne'
+                    ? 'बायाँ मेनु देखाउनुहोस्'
+                    : 'Show Left Menu'
+                  : language === 'ne'
+                  ? 'बायाँ मेनु लुकाउनुहोस् (Logo मात्र)'
+                  : 'Hide Left Menu (Icons Only)'
+              }
+              className="hidden lg:inline-flex p-2 -ml-2 text-stone-600 hover:bg-stone-100 hover:text-emerald-700 rounded-full transition-colors"
+            >
+              {isSidebarCollapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
             </button>
             <div className="lg:hidden flex items-center space-x-2">
               {farmLogo && (
