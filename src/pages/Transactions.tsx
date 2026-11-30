@@ -14,6 +14,7 @@ import { sortTransactionsDesc, sortTransactionsAsc } from '../lib/nepaliDateHelp
 import { uploadReceiptFile } from '../lib/receiptUpload';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { useFormatters } from '../hooks/useFormatters';
+import { normalizeItemLots, addLotToInventory } from '../lib/inventoryLotHelper';
 
 function getTxPartyDelta(tx: Pick<Transaction, 'amount' | 'paymentMethod' | 'partyBalanceEffect'>): number {
   const amt = Number(tx.amount) || 0;
@@ -439,19 +440,91 @@ export default function Transactions() {
         
         // Inventory Auto-Add logic
         if (formData.addToInventory && formData.inventoryItemName) {
+           const qtyNum = Number(formData.quantity) || 0;
+           const resolvedUnitPrice = Number(formData.unitPrice) || (qtyNum > 0 ? Math.round((amt / qtyNum) * 100) / 100 : 0);
+           const invLogRef = doc(collection(db, 'inventoryLogs'));
            if (invDoc && invDoc.exists()) {
-              transaction.update(invRef, { currentStock: invDoc.data().currentStock + Number(formData.quantity) });
+              const existingData = invDoc.data();
+              const prevStock = Number(existingData.currentStock) || 0;
+              const existingLots = normalizeItemLots(existingData, formData.dateBS);
+              const { updatedLots, newLotId, totalQty, totalValue, weightedAvgPrice } = addLotToInventory(
+                existingLots,
+                qtyNum,
+                resolvedUnitPrice,
+                formData.dateBS,
+                formData.notes?.trim() ? `Transaction: ${formData.notes.trim()}` : 'Added via Transaction'
+              );
+              transaction.update(invRef, {
+                currentStock: totalQty,
+                addedStock: (Number(existingData.addedStock) || 0) + qtyNum,
+                unitPrice: weightedAvgPrice,
+                totalStockValue: totalValue,
+                lots: updatedLots,
+              });
+              if (qtyNum > 0) {
+                transaction.set(invLogRef, {
+                  farmId,
+                  itemId: invRef.id,
+                  itemName: formData.inventoryItemName.trim(),
+                  unit: existingData.unit || formData.unit,
+                  actionType: 'ADD',
+                  reasonCategory: 'ADD',
+                  quantity: qtyNum,
+                  previousStock: prevStock,
+                  newStock: totalQty,
+                  dateBS: formData.dateBS,
+                  reason: formData.notes?.trim() ? `Transaction: ${formData.notes.trim()}` : 'Added via Transaction',
+                  unitPrice: resolvedUnitPrice,
+                  totalValue: Math.round(qtyNum * resolvedUnitPrice * 100) / 100,
+                  lotId: newLotId,
+                  transactionId: txDocId,
+                  createdAt: Date.now(),
+                });
+              }
            } else {
+              const { updatedLots, newLotId, totalValue } = addLotToInventory(
+                [],
+                qtyNum,
+                resolvedUnitPrice,
+                formData.dateBS,
+                formData.notes?.trim() ? `Transaction: ${formData.notes.trim()}` : 'Initial stock via Transaction'
+              );
               transaction.set(invRef, {
                  farmId,
                  itemName: formData.inventoryItemName.trim(),
                  category: formData.category,
                  subCategory: formData.subCategory || '',
-                 currentStock: Number(formData.quantity),
+                 currentStock: qtyNum,
+                 addedStock: 0,
+                 usedStock: 0,
+                 damagedLostStock: 0,
                  unit: formData.unit,
-                 unitPrice: Number(formData.unitPrice) || (amt / Number(formData.quantity)),
+                 unitPrice: resolvedUnitPrice,
+                 totalStockValue: totalValue,
+                 lots: updatedLots,
                  minThreshold: 10,
+                 createdAt: Date.now(),
               });
+              if (qtyNum > 0) {
+                transaction.set(invLogRef, {
+                  farmId,
+                  itemId: invRef.id,
+                  itemName: formData.inventoryItemName.trim(),
+                  unit: formData.unit,
+                  actionType: 'ADD',
+                  reasonCategory: 'INITIAL',
+                  quantity: qtyNum,
+                  previousStock: 0,
+                  newStock: qtyNum,
+                  dateBS: formData.dateBS,
+                  reason: formData.notes?.trim() ? `Transaction: ${formData.notes.trim()}` : 'Initial stock via Transaction',
+                  unitPrice: resolvedUnitPrice,
+                  totalValue,
+                  lotId: newLotId,
+                  transactionId: txDocId,
+                  createdAt: Date.now(),
+                });
+              }
            }
         }
       });

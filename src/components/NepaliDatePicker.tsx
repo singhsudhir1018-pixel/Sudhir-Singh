@@ -9,6 +9,8 @@ interface NepaliDatePickerProps {
   value: string;
   onChange: (value: string) => void;
   className?: string;
+  placeholder?: string;
+  allowEmpty?: boolean;
 }
 
 const MONTHS_EN = ['Baisakh', 'Jestha', 'Asaar', 'Shrawan', 'Bhadra', 'Ashwin', 'Kartik', 'Mangsir', 'Poush', 'Magh', 'Falgun', 'Chaitra'];
@@ -37,7 +39,13 @@ function parseNepaliDateValue(value?: string): NepaliDate {
   return new NepaliDate();
 }
 
-export default function NepaliDatePicker({ value, onChange, className = '' }: NepaliDatePickerProps) {
+export default function NepaliDatePicker({
+  value,
+  onChange,
+  className = '',
+  placeholder = '',
+  allowEmpty = false,
+}: NepaliDatePickerProps) {
   const { language } = useAppStore();
   const { formatDate } = useFormatters();
   const [isOpen, setIsOpen] = useState(false);
@@ -270,10 +278,27 @@ export default function NepaliDatePicker({ value, onChange, className = '' }: Ne
         className="w-full px-3 sm:px-4 py-2 border border-stone-200 rounded-xl bg-white flex items-center justify-between cursor-pointer focus-within:ring-2 focus-within:ring-green-500 hover:border-stone-300 transition-colors"
         onClick={() => setIsOpen(prev => !prev)}
       >
-        <span className="text-stone-800 font-medium text-sm select-none truncate">
-          {formatDate(value || selectedDate.format('YYYY MMMM DD'))}
+        <span className={`font-medium text-sm select-none truncate ${allowEmpty && !value ? 'text-stone-400' : 'text-stone-800'}`}>
+          {allowEmpty && !value
+            ? placeholder || (language === 'ne' ? 'मिति छान्नुहोस्' : 'Select Date')
+            : formatDate(value || selectedDate.format('YYYY MMMM DD'))}
         </span>
-        <CalendarIcon size={17} className="text-stone-400 shrink-0 ml-2" />
+        <div className="flex items-center gap-1.5 shrink-0 ml-2">
+          {allowEmpty && value && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange('');
+              }}
+              className="p-0.5 rounded-full text-stone-400 hover:text-rose-600 hover:bg-rose-50"
+              title={language === 'ne' ? 'हटाउनुहोस्' : 'Clear'}
+            >
+              <X size={14} />
+            </button>
+          )}
+          <CalendarIcon size={17} className="text-stone-400" />
+        </div>
       </div>
 
       {isOpen && typeof document !== 'undefined' && createPortal(

@@ -29,6 +29,22 @@ export interface Transaction {
   createdBy?: string;
 }
 
+export interface InventoryLot {
+  id: string;
+  unitPrice: number;
+  initialQty: number;
+  remainingQty: number;
+  dateBS: string;
+  notes?: string;
+  createdAt: number;
+}
+
+export interface InventoryLotDeduction {
+  lotId: string;
+  qty: number;
+  unitPrice: number;
+}
+
 export interface InventoryItem {
   id: string;
   farmId: string;
@@ -36,10 +52,47 @@ export interface InventoryItem {
   category: string;
   subCategory?: string;
   currentStock: number;
+  addedStock?: number;
+  usedStock?: number;
+  damagedLostStock?: number;
   unit: string;
   minThreshold: number;
   expiryDateBS?: string;
   unitPrice?: number;
+  totalStockValue?: number;
+  lots?: InventoryLot[];
+  createdAt?: number;
+}
+
+export type InventoryLogReason =
+  | 'INITIAL'
+  | 'ADD'
+  | 'DAMAGED'
+  | 'LOST'
+  | 'EXPIRED'
+  | 'USED'
+  | 'OTHER_DEDUCT';
+
+export interface InventoryLog {
+  id: string;
+  farmId: string;
+  itemId: string;
+  itemName: string;
+  unit: string;
+  actionType: 'ADD' | 'DEDUCT';
+  reasonCategory: InventoryLogReason;
+  quantity: number;
+  previousStock: number;
+  newStock: number;
+  dateBS: string;
+  reason: string;
+  unitPrice?: number;
+  totalValue?: number;
+  lossValue?: number;
+  lotId?: string;
+  lotDeductions?: InventoryLotDeduction[];
+  transactionId?: string;
+  createdAt: number;
 }
 
 export interface Category {
