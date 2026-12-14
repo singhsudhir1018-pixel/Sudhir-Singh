@@ -396,6 +396,40 @@ export default function Finance() {
     return '-';
   };
 
+  const getDisplayCategory = (tx: Transaction) => {
+    const sub = (tx.subCategory || '').trim();
+    const cat = (tx.category || '').trim();
+    const linkedParty = tx.partyId ? parties.find((p) => p.id === tx.partyId) : undefined;
+    const isPartySettlementOrNamed =
+      sub.toLowerCase() === 'khata settlement' ||
+      (linkedParty && sub.toLowerCase() === linkedParty.name.toLowerCase()) ||
+      (!sub && cat.toLowerCase().includes('khata settlement'));
+    if (isPartySettlementOrNamed) {
+      if (linkedParty?.balanceSubCategory || linkedParty?.balanceCategory) {
+        return linkedParty.balanceSubCategory || linkedParty.balanceCategory || '';
+      }
+      const cleanCat = cat.replace(/\s*\/\s*Khata Settlement/gi, '').trim();
+      if (cleanCat) return cleanCat;
+    }
+    return sub || cat;
+  };
+
+  const getDisplayNotes = (tx: Transaction) => {
+    const raw = (tx.notes || '').trim();
+    const isGenericLegacy =
+      raw === 'Payment received from party' || raw === 'Payment made to supplier';
+    const linkedParty = tx.partyId ? parties.find((p) => p.id === tx.partyId) : undefined;
+    if (linkedParty?.balanceReason) {
+      if (!raw || isGenericLegacy) {
+        return linkedParty.balanceReason;
+      }
+      if (!raw.toLowerCase().includes(linkedParty.balanceReason.toLowerCase())) {
+        return `${raw} • ${linkedParty.balanceReason}`;
+      }
+    }
+    return raw;
+  };
+
   const getAccountName = (id?: string, method?: string) => {
     const acc = accounts.find((a) => a.id === id);
     if (acc) return acc.name;
@@ -465,7 +499,7 @@ export default function Finance() {
   const categoryFilterOptions = useMemo(() => {
     const map = new Map<string, { label: string; count: number; expenseSum: number }>();
     ledgerTransactions.forEach((tx) => {
-      const label = (tx.subCategory || tx.category || '').trim();
+      const label = getDisplayCategory(tx).trim();
       if (!label) return;
       const prev = map.get(label) || { label, count: 0, expenseSum: 0 };
       prev.count += 1;
@@ -473,7 +507,7 @@ export default function Finance() {
       map.set(label, prev);
     });
     return Array.from(map.values()).sort((a, b) => b.expenseSum - a.expenseSum || a.label.localeCompare(b.label));
-  }, [ledgerTransactions]);
+  }, [ledgerTransactions, parties, partners]);
 
   const filteredCategoryDropdownOptions = useMemo(() => {
     const q = catDropdownSearch.trim().toLowerCase();
@@ -511,13 +545,13 @@ export default function Finance() {
       }
 
       if (q) {
-        const subCat = (tx.subCategory || '').toLowerCase();
+        const displayCat = getDisplayCategory(tx).toLowerCase();
         const cat = (tx.category || '').toLowerCase();
-        const notes = (tx.notes || '').toLowerCase();
+        const notes = getDisplayNotes(tx).toLowerCase();
         const partyName = (getPartyOrPartnerInfo(tx)?.name || getPartyName(tx.partyId)).toLowerCase();
         const accName = getAccountName(tx.accountId, tx.paymentMethod).toLowerCase();
         if (
-          !subCat.includes(q) &&
+          !displayCat.includes(q) &&
           !cat.includes(q) &&
           !notes.includes(q) &&
           !partyName.includes(q) &&
@@ -537,7 +571,7 @@ export default function Finance() {
       selectedCategory === 'ALL'
         ? preCategoryFilteredTx
         : preCategoryFilteredTx.filter((tx) => {
-            const label = (tx.subCategory || tx.category || '').trim();
+            const label = getDisplayCategory(tx).trim();
             return label === selectedCategory || (tx.category || '').trim() === selectedCategory;
           });
 
@@ -554,7 +588,7 @@ export default function Finance() {
         break;
       case 'CATEGORY_ASC':
         list.sort((a, b) =>
-          (a.subCategory || a.category || '').localeCompare(b.subCategory || b.category || '')
+          getDisplayCategory(a).localeCompare(getDisplayCategory(b))
         );
         break;
       case 'DATE_DESC':
@@ -563,7 +597,7 @@ export default function Finance() {
         break;
     }
     return list;
-  }, [preCategoryFilteredTx, selectedCategory, sortBy]);
+  }, [preCategoryFilteredTx, selectedCategory, sortBy, parties, partners]);
 
   // Grouped Item/Category Summary Rows (for One-Click Item Expense Breakdown)
   const categorySummaryRows: CategorySummaryRow[] = useMemo(() => {
@@ -576,8 +610,8 @@ export default function Finance() {
     let grandExpense = 0;
 
     sourceTx.forEach((tx) => {
-      const label = (tx.subCategory || tx.category || 'Uncategorized').trim();
-      const parentCat = (tx.category || '').trim();
+      const label = (getDisplayCategory(tx) || 'Uncategorized').trim();
+      const parentCat = (tx.category || '').replace(/\s*\/\s*Khata Settlement/gi, '').trim();
       const existing = map.get(label) || {
         key: label,
         label,
@@ -729,7 +763,8 @@ export default function Finance() {
       rows.push(headers.map(csvEscape).join(','));
 
       filteredTx.forEach((tx, idx) => {
-        const subCat = tx.subCategory || tx.category;
+        const subCat = getDisplayCategory(tx);
+        const displayNotes = getDisplayNotes(tx);
         const party = getPartyOrPartnerInfo(tx)?.name || getPartyName(tx.partyId);
         const acc = getAccountName(tx.accountId, tx.paymentMethod);
         const typeLabel =
@@ -752,7 +787,7 @@ export default function Finance() {
               acc,
               debitVal || '',
               creditVal || '',
-              tx.notes || '',
+              displayNotes,
             ]
               .map(csvEscape)
               .join(',')
@@ -767,7 +802,7 @@ export default function Finance() {
               party,
               acc,
               tx.amount,
-              tx.notes || '',
+              displayNotes,
             ]
               .map(csvEscape)
               .join(',')
@@ -1982,7 +2017,7 @@ export default function Finance() {
                         )}
                         {visibleLedgerCols.category && (
                           <td className="relative px-2.5 py-1 print:px-2 print:py-1 break-words whitespace-normal leading-snug text-stone-800 font-medium">
-                            {tx.subCategory || tx.category}
+                            {getDisplayCategory(tx)}
                             {rowDragHandle}
                           </td>
                         )}
@@ -2049,9 +2084,9 @@ export default function Finance() {
                         {visibleLedgerCols.notes && (
                           <td
                             className="relative px-2.5 py-1 print:px-2 print:py-1 text-stone-700 whitespace-normal break-words leading-snug"
-                            title={tx.notes || ''}
+                            title={getDisplayNotes(tx)}
                           >
-                            {tx.notes ? tx.notes : <span className="text-stone-300">-</span>}
+                            {getDisplayNotes(tx) ? getDisplayNotes(tx) : <span className="text-stone-300">-</span>}
                             {rowDragHandle}
                           </td>
                         )}
@@ -2648,7 +2683,7 @@ export default function Finance() {
                                 )}
                                 {visibleLedgerCols.category && (
                                   <td className="px-2 py-1 break-words leading-snug text-stone-800 font-medium">
-                                    {tx.subCategory || tx.category}
+                                    {getDisplayCategory(tx)}
                                   </td>
                                 )}
                                 {visibleLedgerCols.party && (
@@ -2706,7 +2741,7 @@ export default function Finance() {
                                 )}
                                 {visibleLedgerCols.notes && (
                                   <td className="px-2 py-1 text-stone-700 break-words leading-snug">
-                                    {tx.notes || '-'}
+                                    {getDisplayNotes(tx) || '-'}
                                   </td>
                                 )}
                               </tr>
@@ -2838,7 +2873,7 @@ export default function Finance() {
               <div className="flex justify-between pb-3 border-b border-stone-100">
                 <span className="text-stone-500">Category</span>
                 <span className="font-medium text-stone-800">
-                  {previewTx.category} {previewTx.subCategory && `(${previewTx.subCategory})`}
+                  {getDisplayCategory(previewTx)}
                 </span>
               </div>
               <div className="flex justify-between pb-3 border-b border-stone-100">
@@ -2870,10 +2905,10 @@ export default function Finance() {
                   </div>
                 );
               })()}
-              {previewTx.notes && (
+              {getDisplayNotes(previewTx) && (
                 <div className="pt-2">
                   <span className="block text-stone-500 text-sm mb-1">Remarks/Notes</span>
-                  <p className="text-stone-800 bg-stone-50 p-3 rounded-xl text-sm">{previewTx.notes}</p>
+                  <p className="text-stone-800 bg-stone-50 p-3 rounded-xl text-sm">{getDisplayNotes(previewTx)}</p>
                 </div>
               )}
             </div>

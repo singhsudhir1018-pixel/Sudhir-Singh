@@ -15,6 +15,7 @@ interface Props {
   onCategoryChange: (categoryName: string) => void;
   onSubCategoryChange: (subCategoryName: string) => void;
   required?: boolean;
+  inlineDropdown?: boolean;
 }
 
 export default function SearchableCategorySelect({
@@ -23,7 +24,8 @@ export default function SearchableCategorySelect({
   selectedSubCategoryName,
   onCategoryChange,
   onSubCategoryChange,
-  required = false
+  required = false,
+  inlineDropdown = false
 }: Props) {
   const { language, farmId, user } = useAppStore();
   const effectiveFarmId = farmId || user?.farmId || 'farm-1';
@@ -125,41 +127,58 @@ export default function SearchableCategorySelect({
     }
   };
 
+  const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+
+  const dropdownBoxClass = inlineDropdown
+    ? 'relative z-20 w-full mt-1.5 bg-white border border-stone-200 rounded-xl shadow-md max-h-52 overflow-hidden flex flex-col'
+    : 'relative sm:absolute z-50 w-full mt-1.5 sm:mt-1 bg-white border border-stone-200 rounded-xl shadow-lg max-h-56 sm:max-h-60 overflow-hidden flex flex-col';
+
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full space-y-3">
       {/* PARENT CATEGORY */}
       <div className="w-full" ref={catRef}>
-        <div className="flex justify-between items-center mb-1">
+        <div className="flex justify-between items-center mb-1 gap-2">
           <label className="block text-sm font-medium text-stone-700">
             {language === 'ne' ? 'वर्ग (Category)' : 'Category'} {required && <span className="text-rose-500">*</span>}
           </label>
-          <button type="button" onClick={() => setIsAddingNewCat(!isAddingNewCat)} className="text-xs text-emerald-600 hover:text-emerald-700 font-semibold flex items-center gap-0.5 hover:underline">
+          <button type="button" onClick={() => setIsAddingNewCat(!isAddingNewCat)} className="text-xs text-emerald-600 hover:text-emerald-700 font-semibold flex items-center gap-0.5 hover:underline shrink-0">
             <Plus size={12} />
             <span>{language === 'ne' ? 'नयाँ थप्नुहोस्' : '+ Add New'}</span>
           </button>
         </div>
         {isAddingNewCat ? (
-          <div className="flex items-center gap-1.5 animate-in fade-in duration-150">
-            <input type="text" value={newCatName} onChange={e => setNewCatName(e.target.value)} placeholder={language === 'ne' ? 'नयाँ वर्गको नाम...' : 'New category name...'} className="flex-1 px-3 py-2 text-sm bg-stone-50 border border-emerald-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium" autoFocus onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleQuickAddCategory(e); } }} />
-            <button type="button" onClick={handleQuickAddCategory} disabled={isSavingCat || !newCatName.trim()} className="p-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 disabled:opacity-50 transition-colors">
+          <div className="flex items-center gap-1.5">
+            <input type="text" value={newCatName} onChange={e => setNewCatName(e.target.value)} placeholder={language === 'ne' ? 'नयाँ वर्गको नाम...' : 'New category name...'} className="flex-1 min-w-0 px-3 py-2 text-sm bg-stone-50 border border-emerald-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium" autoFocus={isDesktop} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleQuickAddCategory(e); } }} />
+            <button type="button" onClick={handleQuickAddCategory} disabled={isSavingCat || !newCatName.trim()} className="p-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 disabled:opacity-50 transition-colors shrink-0">
               {isSavingCat ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
             </button>
-            <button type="button" onClick={() => { setIsAddingNewCat(false); setNewCatName(''); }} className="p-2 text-stone-400 hover:text-stone-600 hover:bg-stone-100 rounded-xl transition-colors">
+            <button type="button" onClick={() => { setIsAddingNewCat(false); setNewCatName(''); }} className="p-2 text-stone-400 hover:text-stone-600 hover:bg-stone-100 rounded-xl transition-colors shrink-0">
               <X size={15} />
             </button>
           </div>
         ) : (
           <div className="relative">
-            <div onClick={() => setIsCatOpen(!isCatOpen)} className="w-full px-4 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-sm text-stone-800 cursor-pointer flex justify-between items-center">
-              <span>{selectedCategoryName || t.selectCategory || '-- Select Category --'}</span>
-              <ChevronDown size={16} className={`text-stone-400 transition-transform ${isCatOpen ? 'rotate-180' : ''}`} />
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isCatOpen;
+                setIsCatOpen(next);
+                setIsSubOpen(false);
+                if (next) {
+                  setTimeout(() => catRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 40);
+                }
+              }}
+              className="w-full px-3.5 py-2.5 bg-white sm:bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-sm text-stone-800 cursor-pointer flex justify-between items-center gap-2 text-left"
+            >
+              <span className="truncate">{selectedCategoryName || t.selectCategory || '-- Select Category --'}</span>
+              <ChevronDown size={16} className={`text-stone-400 shrink-0 transition-transform ${isCatOpen ? 'rotate-180' : ''}`} />
+            </button>
             {isCatOpen && (
-              <div className="absolute z-50 w-full mt-1 bg-white border border-stone-200 rounded-xl shadow-lg max-h-60 overflow-hidden flex flex-col">
-                <div className="p-2 border-b border-stone-100">
+              <div className={dropdownBoxClass}>
+                <div className="p-2 border-b border-stone-100 shrink-0">
                   <div className="relative">
                     <Search size={14} className="absolute left-2.5 top-2.5 text-stone-400" />
-                    <input type="text" value={catSearch} onChange={e => setCatSearch(e.target.value)} placeholder={t.searchCategory || 'Search Category...'} className="w-full pl-8 pr-3 py-1.5 text-sm bg-stone-50 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500" autoFocus onClick={e => e.stopPropagation()} />
+                    <input type="text" value={catSearch} onChange={e => setCatSearch(e.target.value)} placeholder={t.searchCategory || 'Search Category...'} className="w-full pl-8 pr-3 py-1.5 text-sm bg-stone-50 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500" autoFocus={isDesktop} onClick={e => e.stopPropagation()} />
                   </div>
                 </div>
                 <div className="overflow-y-auto flex-1 p-1">
@@ -181,21 +200,32 @@ export default function SearchableCategorySelect({
 
       {/* SUB CATEGORY */}
       {selectedCategoryName && (
-        <div className="w-full animate-in fade-in slide-in-from-top-2" ref={subRef}>
+        <div className="w-full" ref={subRef}>
           <label className="block text-sm font-medium text-stone-700 mb-1">
             {language === 'ne' ? 'उप-वर्ग (Sub-Category)' : 'Sub-Category'}
           </label>
           <div className="relative">
-            <div onClick={() => setIsSubOpen(!isSubOpen)} className="w-full px-4 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-sm text-stone-800 cursor-pointer flex justify-between items-center">
-              <span>{selectedSubCategoryName || (language === 'ne' ? '-- उप-वर्ग छान्नुहोस् --' : '-- Select Sub-category --')}</span>
-              <ChevronDown size={16} className={`text-stone-400 transition-transform ${isSubOpen ? 'rotate-180' : ''}`} />
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isSubOpen;
+                setIsSubOpen(next);
+                setIsCatOpen(false);
+                if (next) {
+                  setTimeout(() => subRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 40);
+                }
+              }}
+              className="w-full px-3.5 py-2.5 bg-white sm:bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-sm text-stone-800 cursor-pointer flex justify-between items-center gap-2 text-left"
+            >
+              <span className="truncate">{selectedSubCategoryName || (language === 'ne' ? '-- उप-वर्ग छान्नुहोस् --' : '-- Select Sub-category --')}</span>
+              <ChevronDown size={16} className={`text-stone-400 shrink-0 transition-transform ${isSubOpen ? 'rotate-180' : ''}`} />
+            </button>
             {isSubOpen && (
-              <div className="absolute z-50 w-full mt-1 bg-white border border-stone-200 rounded-xl shadow-lg max-h-60 overflow-hidden flex flex-col">
-                <div className="p-2 border-b border-stone-100">
+              <div className={dropdownBoxClass}>
+                <div className="p-2 border-b border-stone-100 shrink-0">
                   <div className="relative">
                     <Search size={14} className="absolute left-2.5 top-2.5 text-stone-400" />
-                    <input type="text" value={subSearch} onChange={e => setSubSearch(e.target.value)} placeholder={t.searchSubCategory || 'Search Sub-category...'} className="w-full pl-8 pr-3 py-1.5 text-sm bg-stone-50 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500" autoFocus onClick={e => e.stopPropagation()} />
+                    <input type="text" value={subSearch} onChange={e => setSubSearch(e.target.value)} placeholder={t.searchSubCategory || 'Search Sub-category...'} className="w-full pl-8 pr-3 py-1.5 text-sm bg-stone-50 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500" autoFocus={isDesktop} onClick={e => e.stopPropagation()} />
                   </div>
                 </div>
                 <div className="overflow-y-auto flex-1 p-1">

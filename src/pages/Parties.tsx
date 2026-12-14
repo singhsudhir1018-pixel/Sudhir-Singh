@@ -7,6 +7,7 @@ import AddContributionModal from '../components/AddContributionModal';
 import PartnerLedgerModal from '../components/PartnerLedgerModal';
 import FinancialSummaryHeader from '../components/FinancialSummaryHeader';
 import PartyKhataModal from '../components/PartyKhataModal';
+import SearchableCategorySelect from '../components/SearchableCategorySelect';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import NepaliDate from 'nepali-datetime';
 import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc, writeBatch } from 'firebase/firestore';
@@ -41,7 +42,7 @@ export default function Parties() {
   const [selectedPartyIdForKhata, setSelectedPartyIdForKhata] = useState<string | null>(null);
   const selectedPartyForKhata = parties.find(p => p.id === selectedPartyIdForKhata) || null;
 
-  const initialParty = { name: '', type: 'BUYER' as const, phone: '', address: '', panVat: '', pendingBalance: 0 };
+  const initialParty = { name: '', type: 'BUYER' as 'BUYER' | 'SUPPLIER', phone: '', address: '', panVat: '', pendingBalance: 0, balanceCategory: '', balanceSubCategory: '', balanceReason: '' };
   const initialPartner = { name: '', investmentAmount: 0, profitSharePercentage: 0, phone: '', joiningDateBS: new NepaliDate().format('YYYY MMMM DD'), dividendPayable: 0, accountId: '', paymentMethod: 'CASH', email: '', address: '', photoUrl: '' };
   
   const [partyForm, setPartyForm] = useState(initialParty);
@@ -99,10 +100,29 @@ export default function Parties() {
     e.preventDefault();
     if (!farmId) return;
     try {
+      const bal = Number(partyForm.pendingBalance) || 0;
+      const reason = partyForm.balanceReason.trim();
+      const balCat = partyForm.balanceCategory.trim();
+      const balSubCat = partyForm.balanceSubCategory.trim();
       if (editingId) {
-        await updateDoc(doc(db, 'parties', editingId), { ...partyForm, pendingBalance: Number(partyForm.pendingBalance) });
+        await updateDoc(doc(db, 'parties', editingId), {
+          ...partyForm,
+          pendingBalance: bal,
+          balanceCategory: balCat,
+          balanceSubCategory: balSubCat,
+          balanceReason: reason,
+        });
       } else {
-        await addDoc(collection(db, 'parties'), { farmId, ...partyForm, pendingBalance: Number(partyForm.pendingBalance) });
+        await addDoc(collection(db, 'parties'), {
+          farmId,
+          ...partyForm,
+          pendingBalance: bal,
+          balanceCategory: balCat,
+          balanceSubCategory: balSubCat,
+          balanceReason: reason,
+          initialBalance: bal,
+          initialBalanceDateBS: new NepaliDate().format('YYYY MMMM DD'),
+        });
       }
       setIsPartyModalOpen(false);
       setPartyForm(initialParty);
@@ -209,7 +229,17 @@ export default function Parties() {
 
   const openEditParty = (party: Party) => {
     setEditingId(party.id);
-    setPartyForm({ name: party.name, type: party.type as 'BUYER'|'SUPPLIER', phone: party.phone, address: party.address || '', panVat: party.panVat || '', pendingBalance: party.pendingBalance });
+    setPartyForm({
+      name: party.name,
+      type: party.type as 'BUYER' | 'SUPPLIER',
+      phone: party.phone,
+      address: party.address || '',
+      panVat: party.panVat || '',
+      pendingBalance: party.pendingBalance,
+      balanceCategory: party.balanceCategory || '',
+      balanceSubCategory: party.balanceSubCategory || '',
+      balanceReason: party.balanceReason || '',
+    });
     setIsPartyModalOpen(true);
   };
 
@@ -322,7 +352,7 @@ export default function Parties() {
                   </div>
                 </div>
 
-                <div className="space-y-2 text-sm text-stone-600 mb-6">
+                <div className="space-y-2 text-sm text-stone-600 mb-4">
                   <div className="flex justify-between">
                     <span>{t.phone}:</span>
                     <span className="font-medium text-stone-900">{party.phone}</span>
@@ -334,6 +364,31 @@ export default function Parties() {
                     </div>
                   )}
                 </div>
+
+                {(party.balanceCategory || party.balanceSubCategory || party.balanceReason) && (
+                  <div className="mb-4 px-3 py-2 rounded-xl bg-amber-50/70 border border-amber-200/70 text-xs text-stone-700 space-y-1">
+                    {(party.balanceCategory || party.balanceSubCategory) && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="font-semibold text-amber-900">
+                          {language === 'ne' ? 'वर्ग: ' : 'Category: '}
+                        </span>
+                        <span className="font-medium text-stone-800">
+                          {party.balanceSubCategory
+                            ? `${party.balanceCategory} › ${party.balanceSubCategory}`
+                            : party.balanceCategory}
+                        </span>
+                      </div>
+                    )}
+                    {party.balanceReason && (
+                      <div>
+                        <span className="font-semibold text-amber-900">
+                          {language === 'ne' ? 'विवरण: ' : 'Remarks: '}
+                        </span>
+                        <span className="break-words">{party.balanceReason}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="pt-4 border-t border-stone-100 flex items-center justify-between">
                   <div>
@@ -479,69 +534,145 @@ export default function Parties() {
 
       {/* Modals */}
       {isPartyModalOpen && (
-        <div className="fixed inset-0 bg-stone-900/50 flex items-center justify-center p-3 sm:p-4 z-50">
-          <div className="bg-white rounded-2xl w-full max-w-md max-h-[92dvh] overflow-y-auto shadow-xl">
-             <div className="flex justify-between items-center p-6 border-b border-stone-100">
-              <h2 className="text-xl font-bold text-stone-800">{editingId ? t.edit : t.addParty}</h2>
-              <button onClick={() => setIsPartyModalOpen(false)} className="text-stone-400 hover:text-stone-600 p-1"><X size={20} /></button>
+        <div className="fixed inset-0 bg-stone-900/50 flex items-end sm:items-center justify-center p-2 sm:p-4 z-50">
+          <div className="bg-white rounded-2xl w-full max-w-lg max-h-[92dvh] flex flex-col shadow-xl overflow-hidden">
+            <div className="flex justify-between items-center px-4 sm:px-6 py-4 border-b border-stone-100 shrink-0">
+              <h2 className="text-lg sm:text-xl font-bold text-stone-800">{editingId ? t.edit : t.addParty}</h2>
+              <button type="button" onClick={() => setIsPartyModalOpen(false)} className="text-stone-400 hover:text-stone-600 p-1.5 rounded-lg hover:bg-stone-100">
+                <X size={20} />
+              </button>
             </div>
-            <form onSubmit={handleSaveParty} className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-stone-700 mb-1">{t.type}</label>
-                <div className="grid grid-cols-2 gap-3">
-                  <button type="button" onClick={() => setPartyForm({...partyForm, type: 'BUYER'})} className={`py-2 rounded-xl font-medium border transition-colors ${partyForm.type === 'BUYER' ? 'bg-green-50 border-green-200 text-green-700' : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'}`}>{t.buyers}</button>
-                  <button type="button" onClick={() => setPartyForm({...partyForm, type: 'SUPPLIER'})} className={`py-2 rounded-xl font-medium border transition-colors ${partyForm.type === 'SUPPLIER' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'}`}>{t.suppliers}</button>
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-stone-700 mb-1">{t.party} {t.name}</label>
-                <input type="text" required value={partyForm.name} onChange={e => setPartyForm({...partyForm, name: e.target.value})} className="w-full px-4 py-2 border border-stone-200 rounded-xl focus:ring-2 focus:ring-green-500" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-stone-700 mb-1">{t.address}</label>
-                <input
-                  type="text"
-                  value={partyForm.address}
-                  onChange={e => setPartyForm({...partyForm, address: e.target.value})}
-                  placeholder={language === 'ne' ? 'जस्तै: विराटनगर-५, मोरङ' : 'e.g., Biratnagar-5, Morang'}
-                  className="w-full px-4 py-2 border border-stone-200 rounded-xl focus:ring-2 focus:ring-green-500"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
+
+            <form onSubmit={handleSaveParty} className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
                 <div>
-                  <label className="block text-sm font-medium text-stone-700 mb-1">{t.phone}</label>
-                  <input type="text" required value={partyForm.phone} onChange={e => setPartyForm({...partyForm, phone: e.target.value})} className="w-full px-4 py-2 border border-stone-200 rounded-xl focus:ring-2 focus:ring-green-500" />
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-sm font-medium text-stone-700">
-                      {editingId 
-                        ? (language === 'ne' ? 'बाँकी रकम (Pending Balance)' : 'Pending Balance')
-                        : t.initialBalance}
-                    </label>
-                    {editingId && partyForm.pendingBalance !== 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setPartyForm({ ...partyForm, pendingBalance: 0 })}
-                        className="text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded-md border border-emerald-200 transition-colors"
-                      >
-                        {language === 'ne' ? '० (चुक्ता)' : 'Set 0'}
-                      </button>
-                    )}
+                  <label className="block text-sm font-medium text-stone-700 mb-1.5">{t.type}</label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button type="button" onClick={() => setPartyForm(prev => ({...prev, type: 'BUYER', balanceCategory: prev.type === 'BUYER' ? prev.balanceCategory : '', balanceSubCategory: prev.type === 'BUYER' ? prev.balanceSubCategory : ''}))} className={`py-2 rounded-xl font-medium border transition-colors text-sm ${partyForm.type === 'BUYER' ? 'bg-green-50 border-green-200 text-green-700' : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'}`}>{t.buyers}</button>
+                    <button type="button" onClick={() => setPartyForm(prev => ({...prev, type: 'SUPPLIER', balanceCategory: prev.type === 'SUPPLIER' ? prev.balanceCategory : '', balanceSubCategory: prev.type === 'SUPPLIER' ? prev.balanceSubCategory : ''}))} className={`py-2 rounded-xl font-medium border transition-colors text-sm ${partyForm.type === 'SUPPLIER' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'}`}>{t.suppliers}</button>
                   </div>
-                  <input type="number" required value={partyForm.pendingBalance} onChange={e => setPartyForm({...partyForm, pendingBalance: Number(e.target.value)})} className="w-full px-4 py-2 border border-stone-200 rounded-xl focus:ring-2 focus:ring-green-500" />
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-sm font-medium text-stone-700 mb-1">{t.party} {t.name}</label>
+                    <input type="text" required value={partyForm.name} onChange={e => setPartyForm({...partyForm, name: e.target.value})} className="w-full px-3.5 py-2 border border-stone-200 rounded-xl focus:ring-2 focus:ring-green-500 text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-stone-700 mb-1">{t.phone}</label>
+                    <input type="text" required value={partyForm.phone} onChange={e => setPartyForm({...partyForm, phone: e.target.value})} className="w-full px-3.5 py-2 border border-stone-200 rounded-xl focus:ring-2 focus:ring-green-500 text-sm" />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-stone-700 mb-1">{t.address}</label>
+                  <input
+                    type="text"
+                    value={partyForm.address}
+                    onChange={e => setPartyForm({...partyForm, address: e.target.value})}
+                    placeholder={language === 'ne' ? 'जस्तै: विराटनगर-५, मोरङ' : 'e.g., Biratnagar-5, Morang'}
+                    className="w-full px-3.5 py-2 border border-stone-200 rounded-xl focus:ring-2 focus:ring-green-500 text-sm"
+                  />
+                </div>
+
+                <div className="p-3.5 bg-stone-50 rounded-xl border border-stone-200 space-y-3.5">
+                  <div>
+                    <div className="flex items-center justify-between mb-1 gap-2">
+                      <label className="block text-sm font-semibold text-stone-800">
+                        {editingId
+                          ? (partyForm.type === 'BUYER'
+                              ? (language === 'ne' ? 'लिन बाँकी उधारो रकम (Rs.)' : 'Pending Receivable (To Get)')
+                              : (language === 'ne' ? 'तिर्न बाँकी उधारो रकम (Rs.)' : 'Pending Payable (To Pay)'))
+                          : (partyForm.type === 'BUYER'
+                              ? (language === 'ne' ? 'सुरुवाती लिन बाँकी उधारो (ग्राहकबाट पाउनुपर्ने)' : 'Opening Receivable (To Get from Buyer)')
+                              : (language === 'ne' ? 'सुरुवाती तिर्न बाँकी उधारो (आपूर्तिकर्तालाई दिनुपर्ने)' : 'Opening Payable (To Pay Supplier)'))}
+                      </label>
+                      {editingId && partyForm.pendingBalance !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setPartyForm({ ...partyForm, pendingBalance: 0 })}
+                          className="text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded-md border border-emerald-200 transition-colors shrink-0"
+                        >
+                          {language === 'ne' ? '० (चुक्ता)' : 'Set 0'}
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      required
+                      value={partyForm.pendingBalance}
+                      onChange={e => setPartyForm({...partyForm, pendingBalance: Number(e.target.value)})}
+                      className="w-full px-3.5 py-2 bg-white border border-stone-200 rounded-xl focus:ring-2 focus:ring-green-500 font-semibold text-sm"
+                    />
+                    <p className="text-[11px] text-stone-500 mt-1">
+                      {partyForm.type === 'BUYER'
+                        ? (language === 'ne'
+                            ? 'यो ग्राहकसँग पहिलेदेखि पाउन बाँकी (लिनुपर्ने उधारो) रकम हो भने यहाँ राख्नुहोस् (नभए ० राख्नुहोस्)।'
+                            : 'Enter any existing receivable amount owed by this buyer (or 0 if none).')
+                        : (language === 'ne'
+                            ? 'यो आपूर्तिकर्तालाई पहिलेदेखि दिन बाँकी (तिर्नुपर्ने उधारो) रकम हो भने यहाँ राख्नुहोस् (नभए ० राख्नुहोस्)।'
+                            : 'Enter any existing payable amount you owe this supplier (or 0 if none).')}
+                    </p>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-stone-200/80 space-y-3">
+                    <div>
+                      <p className="text-xs font-semibold text-stone-700 mb-2">
+                        {language === 'ne'
+                          ? 'के को बाँकी हिसाब / उधारो हो? (वर्ग तथा उप-वर्ग छान्नुहोस्)'
+                          : 'What is this Balance / Udharo For? (Select Category & Sub-Category)'}
+                      </p>
+                      <SearchableCategorySelect
+                        type={partyForm.type === 'BUYER' ? 'INCOME' : 'EXPENSE'}
+                        selectedCategoryName={partyForm.balanceCategory}
+                        selectedSubCategoryName={partyForm.balanceSubCategory}
+                        onCategoryChange={(val) => setPartyForm(prev => ({ ...prev, balanceCategory: val }))}
+                        onSubCategoryChange={(val) => setPartyForm(prev => ({ ...prev, balanceSubCategory: val }))}
+                        inlineDropdown={true}
+                      />
+                    </div>
+
+                    <div className="bg-white p-3 rounded-xl border border-stone-200">
+                      <label className="block text-sm font-semibold text-stone-800 mb-1">
+                        {language === 'ne' ? 'विवरण / कैफियत (Remarks)' : 'Remarks / Description'}
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={partyForm.balanceReason}
+                        onChange={e => setPartyForm({...partyForm, balanceReason: e.target.value})}
+                        placeholder={
+                          partyForm.type === 'BUYER'
+                            ? (language === 'ne' ? 'जस्तै: मिति २०८३ वैशाखको कुखुरा बिक्री उधारो' : 'e.g., Credit details for chicken / egg sales')
+                            : (language === 'ne' ? 'जस्तै: बिल नं. १२३ दाना खरिदको बाँकी' : 'e.g., Bill details for feed / chicks / medicine')
+                        }
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500 text-sm resize-none"
+                      />
+                      <p className="text-[11px] text-stone-500 mt-1">
+                        {language === 'ne'
+                          ? 'यहाँ छानिएको वर्ग/उप-वर्ग कारोबारको वर्ग कोलममा र विवरण कारोबारको कैफियत (Remarks) मा देखिनेछ।'
+                          : 'Selected category appears in the Transaction Category column, and remarks appear in Transaction Notes.'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {editingId && (
+                  <p className="text-[11px] text-stone-500 bg-stone-50 p-2.5 rounded-xl border border-stone-200">
+                    {language === 'ne'
+                      ? 'नोट: यदि आपूर्तिकर्तालाई पैसा तिरिसक्नुभएको छ वा हिसाब चुक्ता भइसकेको छ भने माथि बाँकी रकम ० (शून्य) राखेर सेभ गर्नुहोस्।'
+                      : 'Note: If this party has already been paid or settled, set Pending Balance to 0 and save.'}
+                  </p>
+                )}
               </div>
-              {editingId && (
-                <p className="text-[11px] text-stone-500 bg-stone-50 p-2.5 rounded-xl border border-stone-200">
-                  {language === 'ne'
-                    ? 'नोट: यदि आपूर्तिकर्तालाई पैसा तिरिसक्नुभएको छ वा हिसाब चुक्ता भइसकेको छ भने माथि बाँकी रकम ० (शून्य) राखेर सेभ गर्नुहोस्।'
-                    : 'Note: If this party has already been paid or settled, set Pending Balance to 0 and save.'}
-                </p>
-              )}
-              <div className="pt-4 flex justify-end space-x-3">
-                <button type="button" onClick={() => setIsPartyModalOpen(false)} className="px-5 py-2 text-stone-600 font-medium hover:bg-stone-100 rounded-xl">{t.cancel}</button>
-                <button type="submit" className="flex items-center space-x-2 px-5 py-2 bg-green-600 text-white font-medium hover:bg-green-700 rounded-xl"><Save size={18} /><span>{t.saveEntry}</span></button>
+
+              <div className="shrink-0 px-4 sm:px-6 py-3.5 border-t border-stone-200 bg-stone-50 flex items-center justify-end gap-2.5">
+                <button type="button" onClick={() => setIsPartyModalOpen(false)} className="px-4 py-2 text-stone-700 bg-white border border-stone-200 font-medium hover:bg-stone-100 rounded-xl text-sm">
+                  {t.cancel}
+                </button>
+                <button type="submit" className="flex items-center space-x-2 px-5 py-2 bg-green-600 text-white font-semibold hover:bg-green-700 rounded-xl text-sm shadow-xs">
+                  <Save size={17} />
+                  <span>{t.saveEntry}</span>
+                </button>
               </div>
             </form>
           </div>

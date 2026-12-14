@@ -240,9 +240,14 @@ export default function Transactions() {
       : 'NONE';
 
     const txDocId = editingId || doc(collection(db, 'transactions')).id;
+    const selectedPartyObj = hasSelectedParty ? parties.find(p => p.id === formData.partyId) : undefined;
+    const resolvedNotes =
+      formData.notes.trim() ||
+      (selectedPartyObj?.balanceReason ? selectedPartyObj.balanceReason : '');
 
     const payload: Record<string, any> = {
       ...formData,
+      notes: resolvedNotes,
       amount: amt,
       partyBalanceEffect,
       farmId,
@@ -670,6 +675,40 @@ export default function Transactions() {
     return '-';
   };
 
+  const getDisplayCategory = (tx: Transaction) => {
+    const sub = (tx.subCategory || '').trim();
+    const cat = (tx.category || '').trim();
+    const linkedParty = tx.partyId ? parties.find(p => p.id === tx.partyId) : undefined;
+    const isPartySettlementOrNamed =
+      sub.toLowerCase() === 'khata settlement' ||
+      (linkedParty && sub.toLowerCase() === linkedParty.name.toLowerCase()) ||
+      (!sub && cat.toLowerCase().includes('khata settlement'));
+    if (isPartySettlementOrNamed) {
+      if (linkedParty?.balanceSubCategory || linkedParty?.balanceCategory) {
+        return linkedParty.balanceSubCategory || linkedParty.balanceCategory || '';
+      }
+      const cleanCat = cat.replace(/\s*\/\s*Khata Settlement/gi, '').trim();
+      if (cleanCat) return cleanCat;
+    }
+    return sub || cat;
+  };
+
+  const getDisplayNotes = (tx: Transaction) => {
+    const raw = (tx.notes || '').trim();
+    const isGenericLegacy =
+      raw === 'Payment received from party' || raw === 'Payment made to supplier';
+    const linkedParty = tx.partyId ? parties.find(p => p.id === tx.partyId) : undefined;
+    if (linkedParty?.balanceReason) {
+      if (!raw || isGenericLegacy) {
+        return linkedParty.balanceReason;
+      }
+      if (!raw.toLowerCase().includes(linkedParty.balanceReason.toLowerCase())) {
+        return `${raw} • ${linkedParty.balanceReason}`;
+      }
+    }
+    return raw;
+  };
+
   const filteredTransactions = transactions
     .filter(tx => {
       if (activeTab !== 'ALL' && tx.type !== activeTab) return false;
@@ -677,8 +716,8 @@ export default function Transactions() {
       const q = searchQuery.toLowerCase().trim();
       const partyInfo = getPartyOrPartnerInfo(tx);
       const partyName = partyInfo?.name || getPartyName(tx.partyId) || '';
-      const categoryName = tx.subCategory || tx.category || '';
-      const notes = tx.notes || '';
+      const categoryName = getDisplayCategory(tx);
+      const notes = getDisplayNotes(tx);
       const date = tx.dateBS || '';
       const amountStr = tx.amount?.toString() || '';
       return (
@@ -846,7 +885,10 @@ export default function Transactions() {
             </tr>
           </thead>
           <tbody>
-            {filteredTransactions.map((tx, index) => (
+            {filteredTransactions.map((tx, index) => {
+              const displayCategory = getDisplayCategory(tx);
+              const displayNotes = getDisplayNotes(tx);
+              return (
               <tr 
                 key={tx.id} 
                 className="border-b border-stone-100 hover:bg-stone-50 cursor-pointer"
@@ -855,10 +897,10 @@ export default function Transactions() {
                 <td className="px-2.5 py-3 w-px whitespace-nowrap text-center text-stone-600 text-xs sm:text-sm">{index + 1}</td>
                 <td className="px-2.5 py-3 w-px whitespace-nowrap text-stone-600 text-xs sm:text-sm">{formatDate(tx.dateBS)}</td>
                 <td className="p-4 text-stone-800">
-                  {tx.subCategory ? tx.subCategory : tx.category}
+                  {displayCategory}
                 </td>
                 <td className="p-4 text-stone-700 min-w-[200px] max-w-md whitespace-pre-wrap break-words text-sm">
-                  {tx.notes ? tx.notes : <span className="text-stone-400">-</span>}
+                  {displayNotes ? displayNotes : <span className="text-stone-400">-</span>}
                 </td>
                 <td className={`p-4 text-right font-medium ${tx.type === 'INCOME' ? 'text-emerald-600' : tx.type === 'CAPITAL_INFLOW' ? 'text-indigo-600' : 'text-rose-600'}`}>{formatCurrency(tx.amount)}</td>
                 <td className="p-4 text-center">
@@ -881,7 +923,8 @@ export default function Transactions() {
                   </div>
                 </td>
               </tr>
-            ))}
+              );
+            })}
             {filteredTransactions.length === 0 && (
               <tr>
                 <td colSpan={6} className="p-8 text-center text-stone-500">{t.noData}</td>
@@ -984,9 +1027,20 @@ export default function Transactions() {
                       value={formData.partyId}
                       onChange={e => {
                         const pid = e.target.value;
-                        setFormData({...formData, partyId: pid});
+                        const p = parties.find(item => item.id === pid);
+                        setFormData(prev => ({
+                          ...prev,
+                          partyId: pid,
+                          ...(!editingId && !prev.category && p?.balanceCategory
+                            ? {
+                                type: p.type === 'BUYER' ? 'INCOME' : 'EXPENSE',
+                                category: p.balanceCategory,
+                                subCategory: p.balanceSubCategory || '',
+                              }
+                            : {}),
+                          notes: !editingId && !prev.notes.trim() && p?.balanceReason ? p.balanceReason : prev.notes,
+                        }));
                         if (!editingId) {
-                          const p = parties.find(item => item.id === pid);
                           setApplyPartyBalance(Boolean(p && (Number(p.pendingBalance) || 0) > 0));
                         }
                       }}
@@ -1049,6 +1103,26 @@ export default function Transactions() {
                             : (language === 'ne' ? 'हाल बाँकी: Rs. 0' : 'Current Due: Rs. 0')}
                         </span>
                       </div>
+                      {(selectedParty.balanceCategory || selectedParty.balanceSubCategory || selectedParty.balanceReason) && (
+                        <div className="text-[11px] text-amber-900 bg-amber-50/80 border border-amber-200/80 rounded-lg px-2.5 py-1 space-y-0.5">
+                          {(selectedParty.balanceCategory || selectedParty.balanceSubCategory) && (
+                            <div>
+                              <span className="font-semibold">{language === 'ne' ? 'वर्ग: ' : 'Category: '}</span>
+                              <span>
+                                {selectedParty.balanceSubCategory
+                                  ? `${selectedParty.balanceCategory} › ${selectedParty.balanceSubCategory}`
+                                  : selectedParty.balanceCategory}
+                              </span>
+                            </div>
+                          )}
+                          {selectedParty.balanceReason && (
+                            <div>
+                              <span className="font-semibold">{language === 'ne' ? 'विवरण: ' : 'Remarks: '}</span>
+                              <span>{selectedParty.balanceReason}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <label className="flex items-center space-x-2 cursor-pointer text-stone-700">
                         <input
                           type="checkbox"
@@ -1309,7 +1383,7 @@ export default function Transactions() {
                 <div>
                   <p className="text-stone-500 mb-1">{t.category}</p>
                   <p className="font-medium text-stone-900">
-                    {previewTx.subCategory ? previewTx.subCategory : previewTx.category}
+                    {getDisplayCategory(previewTx)}
                   </p>
                 </div>
                 <div>
@@ -1333,11 +1407,11 @@ export default function Transactions() {
                 </div>
               </div>
 
-              {previewTx.notes && (
+              {getDisplayNotes(previewTx) && (
                 <div className="pt-4 border-t border-stone-100">
                   <p className="text-stone-500 text-sm mb-2">{t.notes || 'Notes'}</p>
                   <div className="bg-stone-50 p-4 rounded-xl text-stone-700 text-sm whitespace-pre-wrap">
-                    {previewTx.notes}
+                    {getDisplayNotes(previewTx)}
                   </div>
                 </div>
               )}

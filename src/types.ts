@@ -113,6 +113,11 @@ export interface Party {
   photoUrl?: string;
   panVat?: string;
   pendingBalance: number;
+  balanceCategory?: string;
+  balanceSubCategory?: string;
+  balanceReason?: string;
+  initialBalance?: number;
+  initialBalanceDateBS?: string;
 }
 
 export interface Partner {
