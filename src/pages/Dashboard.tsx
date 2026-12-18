@@ -251,14 +251,14 @@ export default function Dashboard() {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.3 }}
-          className="bg-white/80 backdrop-blur-xl rounded-3xl border border-stone-200/60 p-6 shadow-sm"
+          className="min-w-0 bg-white/80 backdrop-blur-xl rounded-3xl border border-stone-200/60 p-6 shadow-sm"
         >
           <div className="flex justify-between items-center mb-6">
             <h3 className="font-bold text-stone-800 text-lg">Income vs Expense (Monthly)</h3>
             <Activity size={20} className="text-stone-400" />
           </div>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 w-full min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0} minHeight={256} initialDimension={{ width: 400, height: 256 }}>
               <AreaChart data={monthlyData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorIncome" x1="0" y1="0" x2="0" y2="1">
@@ -287,14 +287,14 @@ export default function Dashboard() {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.4 }}
-          className="bg-white/80 backdrop-blur-xl rounded-3xl border border-stone-200/60 p-6 shadow-sm"
+          className="min-w-0 bg-white/80 backdrop-blur-xl rounded-3xl border border-stone-200/60 p-6 shadow-sm"
         >
           <div className="flex justify-between items-center mb-6">
             <h3 className="font-bold text-stone-800 text-lg">Financial Overview</h3>
             <Wallet size={20} className="text-stone-400" />
           </div>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 w-full min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0} minHeight={256} initialDimension={{ width: 400, height: 256 }}>
               <BarChart data={monthlyData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E7E5E4" />
                 <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#78716C', fontSize: 12}} />

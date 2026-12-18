@@ -92,7 +92,10 @@ export default function Parties() {
     (
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.phone.includes(searchQuery) ||
-      (p.address || '').toLowerCase().includes(searchQuery.toLowerCase())
+      (p.address || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (p.balanceCategory || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (p.balanceSubCategory || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (p.balanceReason || '').toLowerCase().includes(searchQuery.toLowerCase())
     )
   );
 
@@ -328,122 +331,171 @@ export default function Parties() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredParties.map(party => (
-              <div key={party.id} className="bg-white rounded-2xl border border-stone-200 p-5 shadow-sm hover:shadow-md transition-shadow relative group">
-                <div className="absolute top-4 right-4 flex space-x-1.5 opacity-80 group-hover:opacity-100 transition-opacity">
-                  <button onClick={() => openEditParty(party)} className="p-1.5 bg-stone-100 text-stone-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title={t.edit || 'Edit'}><Edit2 size={16} /></button>
-                  <button onClick={() => handleDeleteParty(party.id)} className="p-1.5 bg-stone-100 text-stone-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title={t.delete || 'Delete'}><Trash2 size={16} /></button>
-                </div>
-                
-                <div className="flex items-center space-x-4 mb-4">
-                  <div className={`w-12 h-12 rounded-full flex items-center justify-center font-bold text-lg
-                    ${party.type === 'BUYER' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}
-                  `}>
-                    {party.name.charAt(0)}
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-stone-900 text-lg">{party.name}</h3>
-                    <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider
-                      ${party.type === 'BUYER' ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}
-                    `}>
-                      {party.type === 'BUYER' ? t.buyers : t.suppliers}
-                    </span>
-                  </div>
-                </div>
+          <div className="bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm [&_th]:border [&_th]:border-stone-200 [&_td]:border [&_td]:border-stone-200">
+                <thead>
+                  <tr className="bg-stone-50 border-b border-stone-200 text-stone-600 font-semibold">
+                    <th className="px-2.5 py-2.5 w-px whitespace-nowrap text-center">
+                      {language === 'ne' ? 'क्र.स.' : 'S.N.'}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">
+                      {language === 'ne' ? 'नाम' : 'Name'}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap text-center">
+                      {language === 'ne' ? 'प्रकार' : 'Type'}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">
+                      {t.phone}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">
+                      {t.address}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">
+                      {language === 'ne' ? 'वर्ग' : 'Category'}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">
+                      {language === 'ne' ? 'कैफियत' : 'Remarks'}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap text-right">
+                      {language === 'ne' ? 'खाता स्थिति' : 'Balance Status'}
+                    </th>
+                    <th className="px-2.5 py-2.5 w-px whitespace-nowrap text-center">
+                      {language === 'ne' ? 'कार्यहरू' : 'Actions'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredParties.map((party, idx) => {
+                    const categoryDisplay = party.balanceSubCategory
+                      ? `${party.balanceCategory} › ${party.balanceSubCategory}`
+                      : party.balanceCategory || '';
 
-                <div className="space-y-2 text-sm text-stone-600 mb-4">
-                  <div className="flex justify-between">
-                    <span>{t.phone}:</span>
-                    <span className="font-medium text-stone-900">{party.phone}</span>
-                  </div>
-                  {party.address && (
-                    <div className="flex justify-between">
-                      <span>{t.address}:</span>
-                      <span className="font-medium text-stone-900">{party.address}</span>
-                    </div>
+                    return (
+                      <tr key={party.id} className="hover:bg-stone-50/70 transition-colors">
+                        <td className="px-2.5 py-2 w-px whitespace-nowrap text-center text-stone-600 tabular-nums">
+                          {idx + 1}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2">
+                            <span
+                              className={`w-7 h-7 rounded-full inline-flex items-center justify-center font-bold text-xs shrink-0 ${
+                                party.type === 'BUYER' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+                              }`}
+                            >
+                              {party.name.charAt(0)}
+                            </span>
+                            <span className="font-semibold text-stone-900">{party.name}</span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                              party.type === 'BUYER'
+                                ? 'bg-green-50 text-green-700 border-green-200'
+                                : 'bg-red-50 text-red-700 border-red-200'
+                            }`}
+                          >
+                            {party.type === 'BUYER' ? t.buyers : t.suppliers}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-stone-700 tabular-nums">
+                          {party.phone || <span className="text-stone-400">-</span>}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-stone-700">
+                          {party.address || <span className="text-stone-400">-</span>}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-stone-700">
+                          {categoryDisplay ? (
+                            <span className="inline-block text-[11px] font-medium px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200/80">
+                              {categoryDisplay}
+                            </span>
+                          ) : (
+                            <span className="text-stone-400">-</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-stone-600 max-w-[240px]">
+                          <div className="truncate" title={party.balanceReason || ''}>
+                            {party.balanceReason || <span className="text-stone-400">-</span>}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-right tabular-nums">
+                          {party.type === 'BUYER' ? (
+                            party.pendingBalance > 0 ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                <ArrowDownLeft size={12} className="stroke-[2.5]" />
+                                <span>{language === 'ne' ? 'लिन बाँकी' : "You'll Get"}: {formatCurrency(party.pendingBalance)}</span>
+                              </span>
+                            ) : party.pendingBalance === 0 ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-stone-100 text-stone-600 border border-stone-200">
+                                <CheckCircle2 size={12} />
+                                <span>{t.settled || 'Settled'}</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                                <span>{language === 'ne' ? 'अग्रिम प्राप्त' : 'Advance'}: {formatCurrency(Math.abs(party.pendingBalance))}</span>
+                              </span>
+                            )
+                          ) : (
+                            party.pendingBalance > 0 ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                                <ArrowUpRight size={12} className="stroke-[2.5]" />
+                                <span>{language === 'ne' ? 'दिन बाँकी' : "You'll Give"}: {formatCurrency(party.pendingBalance)}</span>
+                              </span>
+                            ) : party.pendingBalance === 0 ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-stone-100 text-stone-600 border border-stone-200">
+                                <CheckCircle2 size={12} />
+                                <span>{t.settled || 'Settled'}</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                <span>{language === 'ne' ? 'अग्रिम भुक्तान' : 'Advance Paid'}: {formatCurrency(Math.abs(party.pendingBalance))}</span>
+                              </span>
+                            )
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2 w-px whitespace-nowrap text-center">
+                          <div className="inline-flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPartyIdForKhata(party.id)}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 px-2.5 py-1 rounded-lg transition-colors"
+                              title={t.viewKhata}
+                            >
+                              <BookOpen size={13} />
+                              <span>{t.viewKhata}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditParty(party)}
+                              className="p-1.5 rounded-lg text-stone-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                              title={t.edit || 'Edit'}
+                            >
+                              <Edit2 size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteParty(party.id)}
+                              className="p-1.5 rounded-lg text-stone-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              title={t.delete || 'Delete'}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredParties.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-10 text-center text-stone-500">
+                        {t.noData}
+                      </td>
+                    </tr>
                   )}
-                </div>
-
-                {(party.balanceCategory || party.balanceSubCategory || party.balanceReason) && (
-                  <div className="mb-4 px-3 py-2 rounded-xl bg-amber-50/70 border border-amber-200/70 text-xs text-stone-700 space-y-1">
-                    {(party.balanceCategory || party.balanceSubCategory) && (
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="font-semibold text-amber-900">
-                          {language === 'ne' ? 'वर्ग: ' : 'Category: '}
-                        </span>
-                        <span className="font-medium text-stone-800">
-                          {party.balanceSubCategory
-                            ? `${party.balanceCategory} › ${party.balanceSubCategory}`
-                            : party.balanceCategory}
-                        </span>
-                      </div>
-                    )}
-                    {party.balanceReason && (
-                      <div>
-                        <span className="font-semibold text-amber-900">
-                          {language === 'ne' ? 'विवरण: ' : 'Remarks: '}
-                        </span>
-                        <span className="break-words">{party.balanceReason}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="pt-4 border-t border-stone-100 flex items-center justify-between">
-                  <div>
-                    <p className="text-xs text-stone-500 font-medium mb-1">
-                      {language === 'ne' ? 'खाता स्थिति (Khata Status)' : 'Khata Status'}
-                    </p>
-                    {party.type === 'BUYER' ? (
-                      party.pendingBalance > 0 ? (
-                        <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                          <ArrowDownLeft size={12} className="stroke-[2.5]" />
-                          <span>{language === 'ne' ? 'लिन बाँकी' : "You'll Get"}: {formatCurrency(party.pendingBalance)}</span>
-                        </span>
-                      ) : party.pendingBalance === 0 ? (
-                        <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-stone-100 text-stone-600 border border-stone-200">
-                          <CheckCircle2 size={12} />
-                          <span>{t.settled || 'Settled'}</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                          <span>{language === 'ne' ? 'अग्रिम प्राप्त' : 'Advance'}: {formatCurrency(Math.abs(party.pendingBalance))}</span>
-                        </span>
-                      )
-                    ) : (
-                      party.pendingBalance > 0 ? (
-                        <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-200">
-                          <ArrowUpRight size={12} className="stroke-[2.5]" />
-                          <span>{language === 'ne' ? 'दिन बाँकी' : "You'll Give"}: {formatCurrency(party.pendingBalance)}</span>
-                        </span>
-                      ) : party.pendingBalance === 0 ? (
-                        <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-stone-100 text-stone-600 border border-stone-200">
-                          <CheckCircle2 size={12} />
-                          <span>{t.settled || 'Settled'}</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                          <span>{language === 'ne' ? 'अग्रिम भुक्तान' : 'Advance Paid'}: {formatCurrency(Math.abs(party.pendingBalance))}</span>
-                        </span>
-                      )
-                    )}
-                  </div>
-                  <button 
-                    onClick={() => setSelectedPartyIdForKhata(party.id)}
-                    className="flex items-center space-x-1.5 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 px-3 py-2 rounded-xl transition-colors shadow-xs active:scale-98"
-                  >
-                    <BookOpen size={14} />
-                    <span>{t.viewKhata}</span>
-                  </button>
-                </div>
-              </div>
-            ))}
-            {filteredParties.length === 0 && (
-              <div className="col-span-full py-12 text-center text-stone-500 bg-stone-50 rounded-2xl border border-dashed border-stone-300">
-                {t.noData}
-              </div>
-            )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -464,70 +516,139 @@ export default function Parties() {
           </div>
 
           <div className="flex justify-end">
-             <button onClick={() => { setPartnerForm(initialPartner); setEditingId(null); setIsPartnerModalOpen(true); }} className="flex items-center justify-center space-x-2 px-5 py-2.5 bg-blue-600 text-white font-medium rounded-xl hover:bg-blue-700 transition-colors">
+            <button onClick={() => { setPartnerForm(initialPartner); setEditingId(null); setIsPartnerModalOpen(true); }} className="flex items-center justify-center space-x-2 px-5 py-2.5 bg-blue-600 text-white font-medium rounded-xl hover:bg-blue-700 transition-colors">
               <Plus size={18} />
               <span>{t.addPartner}</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {partners.map(partner => (
-              <div key={partner.id} className="bg-white rounded-2xl border border-stone-200 p-6 shadow-sm relative group">
-                <div className="absolute top-4 right-4 flex space-x-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button onClick={() => openEditPartner(partner)} className="p-1.5 bg-stone-100 text-stone-600 hover:text-blue-600 rounded-lg"><Edit2 size={16} /></button>
-                  <button onClick={() => handleDeletePartner(partner.id)} className="p-1.5 bg-stone-100 text-stone-600 hover:text-red-600 rounded-lg"><Trash2 size={16} /></button>
-                </div>
-
-                <div className="flex items-center space-x-4 mb-6">
-                  <div className="w-12 h-12 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-lg">
-                    {partner.name.charAt(0)}
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-stone-900 text-lg">{partner.name}</h3>
-                    <p className="text-sm text-stone-500">{t.phone}: {partner.phone}</p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4 p-4 bg-stone-50 rounded-xl border border-stone-100">
-                  <div>
-                    <p className="text-xs text-stone-500 font-medium mb-1">{t.investmentAmount}</p>
-                    <p className="font-bold text-stone-900">{formatCurrency(partner.investmentAmount)}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-stone-500 font-medium mb-1">{t.profitShare}</p>
-                    <p className="font-bold text-blue-600 flex items-center space-x-1">
-                      <TrendingUp size={14} />
-                      <span>{partner.profitSharePercentage}%</span>
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-stone-500 font-medium mb-1">{t.joiningDate}</p>
-                    <p className="font-medium text-stone-800 text-sm">{formatDate(partner.joiningDateBS)}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-stone-500 font-medium mb-1">{t.dividendPayable}</p>
-                    <p className="font-bold text-orange-600">{formatCurrency(partner.dividendPayable)}</p>
-                  </div>
-                </div>
-                <div className="mt-4 pt-4 border-t border-stone-100 flex items-center justify-between space-x-2">
-                  <button 
-                    onClick={() => setSelectedPartnerForContrib(partner)}
-                    className="flex-1 flex justify-center items-center space-x-1 py-2 px-3 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-xl text-sm font-medium transition-colors"
-                  >
-                    <Plus size={16} />
-                    <span>{t.addContribution || 'Add Contribution'}</span>
-                  </button>
-                  <button 
-                    onClick={() => setSelectedPartnerForLedger(partner)}
-                    className="flex-1 flex justify-center items-center space-x-1 py-2 px-3 bg-stone-100 text-stone-700 hover:bg-stone-200 rounded-xl text-sm font-medium transition-colors"
-                  >
-                    <BookOpen size={16} />
-                    <span>{t.viewLedger || 'View Ledger'}</span>
-                  </button>
-                </div>
-
-              </div>
-            ))}
+          <div className="bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm [&_th]:border [&_th]:border-stone-200 [&_td]:border [&_td]:border-stone-200">
+                <thead>
+                  <tr className="bg-stone-50 border-b border-stone-200 text-stone-600 font-semibold">
+                    <th className="px-2.5 py-2.5 w-px whitespace-nowrap text-center">
+                      {language === 'ne' ? 'क्र.स.' : 'S.N.'}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">
+                      {language === 'ne' ? 'नाम' : 'Name'}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">
+                      {t.phone}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">
+                      {t.address}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">
+                      {t.joiningDate}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap text-right">
+                      {t.investmentAmount}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap text-right">
+                      {t.profitShare}
+                    </th>
+                    <th className="px-3 py-2.5 whitespace-nowrap text-right">
+                      {t.dividendPayable}
+                    </th>
+                    <th className="px-2.5 py-2.5 w-px whitespace-nowrap text-center">
+                      {language === 'ne' ? 'कार्यहरू' : 'Actions'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {partners.map((partner, idx) => (
+                    <tr key={partner.id} className="hover:bg-stone-50/70 transition-colors">
+                      <td className="px-2.5 py-2 w-px whitespace-nowrap text-center text-stone-600 tabular-nums">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-2">
+                          {partner.photoUrl ? (
+                            <img
+                              src={partner.photoUrl}
+                              alt={partner.name}
+                              className="w-7 h-7 rounded-full object-cover border border-stone-200 shrink-0"
+                            />
+                          ) : (
+                            <span className="w-7 h-7 rounded-full bg-blue-50 text-blue-700 inline-flex items-center justify-center font-bold text-xs shrink-0">
+                              {partner.name.charAt(0)}
+                            </span>
+                          )}
+                          <span className="font-semibold text-stone-900">{partner.name}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap text-stone-700 tabular-nums">
+                        {partner.phone || <span className="text-stone-400">-</span>}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap text-stone-700">
+                        {partner.address || <span className="text-stone-400">-</span>}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap text-stone-600 tabular-nums">
+                        {partner.joiningDateBS ? formatDate(partner.joiningDateBS) : <span className="text-stone-400">-</span>}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap text-right font-semibold text-stone-900 tabular-nums">
+                        {formatCurrency(partner.investmentAmount)}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap text-right font-semibold text-blue-600 tabular-nums">
+                        <span className="inline-flex items-center gap-1 justify-end">
+                          <TrendingUp size={13} />
+                          <span>{partner.profitSharePercentage}%</span>
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap text-right font-semibold text-orange-600 tabular-nums">
+                        {formatCurrency(partner.dividendPayable)}
+                      </td>
+                      <td className="px-2.5 py-2 w-px whitespace-nowrap text-center">
+                        <div className="inline-flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPartnerForContrib(partner)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 px-2.5 py-1 rounded-lg transition-colors"
+                            title={t.addContribution || 'Add Contribution'}
+                          >
+                            <Plus size={13} />
+                            <span>{t.addContribution || 'Add Contribution'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPartnerForLedger(partner)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 px-2.5 py-1 rounded-lg transition-colors"
+                            title={t.viewLedger || 'View Ledger'}
+                          >
+                            <BookOpen size={13} />
+                            <span>{t.viewLedger || 'View Ledger'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditPartner(partner)}
+                            className="p-1.5 rounded-lg text-stone-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                            title={t.edit || 'Edit'}
+                          >
+                            <Edit2 size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePartner(partner.id)}
+                            className="p-1.5 rounded-lg text-stone-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            title={t.delete || 'Delete'}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {partners.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-10 text-center text-stone-500">
+                        {t.noData}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
