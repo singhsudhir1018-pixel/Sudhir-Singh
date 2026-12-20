@@ -5,7 +5,7 @@ import { translations } from '../lib/translations';
 import NepaliDate from 'nepali-datetime';
 import NepaliDatePicker from '../components/NepaliDatePicker';
 import { Plus, ArrowRightLeft, Wallet, Landmark, PiggyBank, Search, X, Save, Edit2, Trash2, FileText, ArrowUpRight, ArrowDownRight, TrendingDown, Briefcase } from 'lucide-react';
-import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc, writeBatch } from 'firebase/firestore';
+import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc, runTransaction } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { BankAccount, Transfer, Transaction, Partner } from '../types';
 import { sortTransactionsAsc, sortTransactionsDesc } from '../lib/nepaliDateHelper';
@@ -81,17 +81,20 @@ export default function Accounts() {
     return () => { unsubAcc(); unsubTrans(); unsubTx(); unsubPartners(); };
   }, [farmId]);
 
-  // Real-time Total Investment, Paid Total Expense, and remaining Cash & Bank
+  // Real-time Total Investment, Paid Income, Paid Total Expense, and remaining Cash & Bank
   const totalInvestment = partners.reduce((sum, p) => sum + (Number(p.investmentAmount) || 0), 0);
+  const totalIncome = transactions.filter(t => t.type === 'INCOME' && t.paymentMethod !== 'CREDIT').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
   const totalExpense = transactions.filter(t => t.type === 'EXPENSE' && t.paymentMethod !== 'CREDIT').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-  const remainingCashBank = totalInvestment - totalExpense;
+  const remainingCashBank = totalInvestment + totalIncome - totalExpense;
 
-  const totalBank = accounts.filter(a => a.type === 'BANK' || a.type === 'WALLET').reduce((sum, a) => sum + Math.max(0, Number(a.currentBalance) || 0), 0);
-  const totalCash = remainingCashBank - totalBank;
+  const totalBank = accounts.filter(a => a.type === 'BANK').reduce((sum, a) => sum + Math.max(0, Number(a.currentBalance) || 0), 0);
+  const totalWallet = accounts.filter(a => a.type === 'WALLET').reduce((sum, a) => sum + Math.max(0, Number(a.currentBalance) || 0), 0);
+  const totalCash = remainingCashBank - (totalBank + totalWallet);
   const totalLiquidity = remainingCashBank;
 
+  const cashAccountsCount = accounts.filter(a => a.type === 'CASH').length;
   const getDisplayBalance = (acc: BankAccount) => {
-    if (acc.type === 'CASH') {
+    if (acc.type === 'CASH' && cashAccountsCount <= 1) {
       return totalCash;
     }
     return Math.max(0, Number(acc.currentBalance) || 0);
@@ -141,46 +144,61 @@ export default function Accounts() {
     }
 
     const amt = Number(transferForm.amount);
-    const fee = Number(transferForm.fee);
+    const fee = Number(transferForm.fee) || 0;
 
-    if (amt <= 0) {
+    if (!amt || amt <= 0 || isNaN(amt)) {
       alert('Transfer amount must be greater than 0');
       return;
     }
 
-    if (fromAcc.currentBalance < amt + fee) {
-      alert('Insufficient balance in source account');
+    if (fee < 0 || isNaN(fee)) {
+      alert('Transfer fee cannot be negative');
       return;
     }
 
     try {
-      const batch = writeBatch(db);
+      await runTransaction(db, async (transaction) => {
+        const fromRef = doc(db, 'bankAccounts', fromAcc.id);
+        const toRef = doc(db, 'bankAccounts', toAcc.id);
 
-      const transferRef = doc(collection(db, 'transfers'));
-      batch.set(transferRef, {
-        farmId,
-        fromAccountId: fromAcc.id,
-        toAccountId: toAcc.id,
-        amount: amt,
-        fee: fee,
-        dateBS: transferForm.dateBS,
-        reference: transferForm.reference,
-        notes: transferForm.notes,
-        createdAt: Date.now(),
+        const [fromSnap, toSnap] = await Promise.all([
+          transaction.get(fromRef),
+          transaction.get(toRef),
+        ]);
+
+        if (!fromSnap.exists() || !toSnap.exists()) {
+          throw new Error('Selected account no longer exists');
+        }
+
+        const fromBal = Number(fromSnap.data().currentBalance) || 0;
+        const toBal = Number(toSnap.data().currentBalance) || 0;
+
+        if (fromBal < amt + fee) {
+          throw new Error('Insufficient balance in source account');
+        }
+
+        const transferRef = doc(collection(db, 'transfers'));
+        transaction.set(transferRef, {
+          farmId,
+          fromAccountId: fromAcc.id,
+          toAccountId: toAcc.id,
+          amount: amt,
+          fee,
+          dateBS: transferForm.dateBS,
+          reference: transferForm.reference,
+          notes: transferForm.notes,
+          createdAt: Date.now(),
+        });
+
+        transaction.update(fromRef, { currentBalance: fromBal - amt - fee });
+        transaction.update(toRef, { currentBalance: toBal + amt });
       });
-
-      const fromRef = doc(db, 'bankAccounts', fromAcc.id);
-      batch.update(fromRef, { currentBalance: fromAcc.currentBalance - amt - fee });
-
-      const toRef = doc(db, 'bankAccounts', toAcc.id);
-      batch.update(toRef, { currentBalance: toAcc.currentBalance + amt });
-
-      await batch.commit();
 
       setIsTransferModalOpen(false);
       setTransferForm(initialTransferForm);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      console.error('Transfer failed:', err);
+      alert(err?.message || 'Failed to complete transfer');
     }
   };
 
@@ -303,7 +321,7 @@ export default function Accounts() {
                 {language === 'ne' ? 'कुल मौज्दात (Cash & Bank)' : 'Cash & Bank Balance'}
               </span>
               <span className="text-[11px] text-emerald-200/80 font-medium">
-                {language === 'ne' ? 'कुल लगानी - कुल खर्च' : 'Total Investment - Total Expense'}
+                {language === 'ne' ? 'कुल लगानी + आम्दानी - खर्च' : 'Investment + Income - Expense'}
               </span>
             </div>
             <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center shrink-0">
@@ -314,8 +332,8 @@ export default function Accounts() {
             <div className="text-2xl sm:text-3xl font-extrabold text-white">
               {formatCurrency(remainingCashBank)}
             </div>
-            <div className="text-[11px] text-emerald-200/90 mt-1 font-medium truncate" title={`${formatCurrency(totalInvestment)} - ${formatCurrency(totalExpense)}`}>
-              {`${formatCurrency(totalInvestment)} - ${formatCurrency(totalExpense)}`}
+            <div className="text-[11px] text-emerald-200/90 mt-1 font-medium truncate" title={`${formatCurrency(totalInvestment)} + ${formatCurrency(totalIncome)} - ${formatCurrency(totalExpense)}`}>
+              {`${formatCurrency(totalInvestment)} + ${formatCurrency(totalIncome)} - ${formatCurrency(totalExpense)}`}
             </div>
           </div>
         </div>
@@ -391,6 +409,7 @@ export default function Accounts() {
             </div>
             <div className="text-[11px] text-stone-500 mt-1 font-medium">
               Cash: {formatCurrency(totalCash)} | Bank: {formatCurrency(totalBank)}
+              {(totalWallet > 0 || accounts.some(a => a.type === 'WALLET')) ? ` | Wallet: ${formatCurrency(totalWallet)}` : ''}
             </div>
           </div>
         </div>

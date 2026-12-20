@@ -9,109 +9,42 @@ import {
   query,
   where,
   doc,
+  addDoc,
   runTransaction,
   updateDoc,
-  deleteDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import NepaliDate from 'nepali-datetime';
-import NepaliDatePicker from '../components/NepaliDatePicker';
 import { useFormatters } from '../hooks/useFormatters';
 import {
   Bird,
   Fish,
   Plus,
   Search,
-  Edit2,
-  Trash2,
-  History,
   Skull,
   ShoppingBag,
   Layers,
-  X,
-  AlertCircle,
-  TrendingUp,
   HeartPulse,
-  ArrowUpRight,
-  ArrowDownRight,
 } from 'lucide-react';
-
-type QuickEventType = 'MORTALITY' | 'ADDITION' | 'SALE';
-
-interface SpeciesMeta {
-  id: LivestockSpecies;
-  labelEn: string;
-  labelNe: string;
-  defaultBatchEn: string;
-  defaultBatchNe: string;
-  colorClass: string;
-}
+import {
+  QuickEventType,
+  SpeciesMeta,
+  getSpeciesList,
+  getSpeciesMeta,
+  getAliveCount,
+  getBatchFinancials,
+} from '../components/livestock/livestockUtils';
+import LivestockBatchTable from '../components/livestock/LivestockBatchTable';
+import LivestockBatchModal, { LivestockBatchFormState } from '../components/livestock/LivestockBatchModal';
+import LivestockEventModal, { LivestockEventFormState } from '../components/livestock/LivestockEventModal';
+import LivestockHistoryModal, { EditLivestockLogPayload } from '../components/livestock/LivestockHistoryModal';
 
 export default function LivestockBatches() {
   const { language, farmId } = useAppStore();
   const t = translations[language];
   const { formatDate, formatNumber, formatCurrency } = useFormatters();
 
-  const SPECIES_LIST: SpeciesMeta[] = useMemo(
-    () => [
-      {
-        id: 'CHICKEN',
-        labelEn: t.speciesChicken || 'Chicks / Poultry',
-        labelNe: 'चल्ला / कुखुरा',
-        defaultBatchEn: 'Poultry Batch',
-        defaultBatchNe: 'कुखुरा / चल्ला ब्याच',
-        colorClass: 'bg-amber-50 text-amber-700 border-amber-200',
-      },
-      {
-        id: 'DUCK',
-        labelEn: t.speciesDuck || 'Ducks',
-        labelNe: 'हाँस',
-        defaultBatchEn: 'Duck Batch',
-        defaultBatchNe: 'हाँस ब्याच',
-        colorClass: 'bg-sky-50 text-sky-700 border-sky-200',
-      },
-      {
-        id: 'GOAT',
-        labelEn: t.speciesGoat || 'Goats',
-        labelNe: 'बाख्रा',
-        defaultBatchEn: 'Goat Batch',
-        defaultBatchNe: 'बाख्रा ब्याच',
-        colorClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      },
-      {
-        id: 'FISH',
-        labelEn: t.speciesFish || 'Fish / Fingerlings',
-        labelNe: 'माछा / भुरा',
-        defaultBatchEn: 'Fish Pond Batch',
-        defaultBatchNe: 'माछा पोखरी ब्याच',
-        colorClass: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-      },
-      {
-        id: 'PIG',
-        labelEn: t.speciesPig || 'Pigs',
-        labelNe: 'सुँगुर',
-        defaultBatchEn: 'Pig Batch',
-        defaultBatchNe: 'सुँगुर ब्याच',
-        colorClass: 'bg-rose-50 text-rose-700 border-rose-200',
-      },
-      {
-        id: 'CATTLE',
-        labelEn: t.speciesCattle || 'Cattle / Buffalo',
-        labelNe: 'गाई / भैंसी',
-        defaultBatchEn: 'Cattle Batch',
-        defaultBatchNe: 'गाई / भैंसी ब्याच',
-        colorClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-      },
-      {
-        id: 'OTHER',
-        labelEn: t.speciesOther || 'Other',
-        labelNe: 'अन्य',
-        defaultBatchEn: 'Livestock Batch',
-        defaultBatchNe: 'पशुपन्छी ब्याच',
-        colorClass: 'bg-stone-100 text-stone-700 border-stone-200',
-      },
-    ],
-    [t]
-  );
+  const SPECIES_LIST: SpeciesMeta[] = useMemo(() => getSpeciesList(t), [t]);
 
   // Data state
   const [batches, setBatches] = useState<Batch[]>([]);
@@ -129,8 +62,8 @@ export default function LivestockBatches() {
   // Add/Edit Batch Modal
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
   const [editingBatch, setEditingBatch] = useState<Batch | null>(null);
-  const [batchForm, setBatchForm] = useState({
-    species: 'CHICKEN' as LivestockSpecies,
+  const [batchForm, setBatchForm] = useState<LivestockBatchFormState>({
+    species: 'CHICKEN',
     batchName: '',
     supplierId: '',
     supplierName: '',
@@ -138,10 +71,10 @@ export default function LivestockBatches() {
     initialCount: '',
     unitPrice: '',
     purchaseTotalCost: '',
-    status: 'ACTIVE' as 'ACTIVE' | 'COMPLETED',
+    status: 'ACTIVE',
     notes: '',
     addCreditDueToSupplier: false,
-    paymentMethod: 'CASH' as 'CASH' | 'BANK' | 'WALLET',
+    paymentMethod: 'CASH',
   });
   const [batchError, setBatchError] = useState<string | null>(null);
   const [isSavingBatch, setIsSavingBatch] = useState(false);
@@ -149,13 +82,15 @@ export default function LivestockBatches() {
   // Quick Event Modal (MORTALITY / ADDITION / SALE)
   const [eventTargetBatch, setEventTargetBatch] = useState<Batch | null>(null);
   const [eventType, setEventType] = useState<QuickEventType>('MORTALITY');
-  const [eventForm, setEventForm] = useState({
+  const [eventForm, setEventForm] = useState<LivestockEventFormState>({
     quantity: '',
     dateBS: new NepaliDate().format('YYYY MMMM DD'),
     partyId: '',
     partyName: '',
     amount: '',
-    paymentMethod: 'CASH' as 'CASH' | 'BANK' | 'WALLET',
+    receivedAmount: '',
+    paymentMethod: 'CASH',
+    accountId: '',
     addCreditDueToParty: false,
     notes: '',
   });
@@ -241,26 +176,9 @@ export default function LivestockBatches() {
   const suppliers = useMemo(() => parties.filter((p) => p.type === 'SUPPLIER'), [parties]);
   const buyers = useMemo(() => parties.filter((p) => p.type === 'BUYER'), [parties]);
 
-  const getSpeciesMeta = (species?: LivestockSpecies): SpeciesMeta =>
-    SPECIES_LIST.find((s) => s.id === species) || SPECIES_LIST[SPECIES_LIST.length - 1];
-
   const getSpeciesLabel = (species?: LivestockSpecies) => {
-    const meta = getSpeciesMeta(species);
+    const meta = getSpeciesMeta(SPECIES_LIST, species);
     return language === 'ne' ? meta.labelNe : meta.labelEn;
-  };
-
-  const getAliveCount = (b: Batch) => {
-    const initial = Number(b.initialCount) || 0;
-    const added = Number(b.addedCount) || 0;
-    const dead = Number(b.deadCount) || 0;
-    const sold = Number(b.soldCount) || 0;
-    return Math.max(0, initial + added - dead - sold);
-  };
-
-  const getMortalityPercent = (b: Batch) => {
-    const totalIn = (Number(b.initialCount) || 0) + (Number(b.addedCount) || 0);
-    if (totalIn <= 0) return '0.0';
-    return (((Number(b.deadCount) || 0) / totalIn) * 100).toFixed(1);
   };
 
   const getSupplierDisplay = (b: Batch) => {
@@ -271,33 +189,7 @@ export default function LivestockBatches() {
     return b.supplierName || (language === 'ne' ? 'उल्लेख नभएको' : 'Not specified');
   };
 
-  // Dynamic batch financials computed from linked transactions + unlinked purchaseTotalCost
-  const getBatchFinancials = (b: Batch) => {
-    const linkedTxs = transactions.filter((tx) => tx.batchId === b.id);
-    const txExpense = linkedTxs
-      .filter((tx) => tx.type === 'EXPENSE')
-      .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
-    const txIncome = linkedTxs
-      .filter((tx) => tx.type === 'INCOME')
-      .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
-
-    const hasPurchaseTx = linkedTxs.some(
-      (tx) => tx.type === 'EXPENSE' && (tx.notes?.includes('[Batch Purchase]') || tx.category === 'Livestock Purchase')
-    );
-
-    const totalExpense = hasPurchaseTx
-      ? txExpense
-      : (Number(b.purchaseTotalCost) || Number(b.totalExpense) || 0) + txExpense;
-
-    const totalIncome = txIncome > 0 ? txIncome : Number(b.totalIncome) || 0;
-
-    return {
-      totalExpense,
-      totalIncome,
-      netProfit: totalIncome - totalExpense,
-      linkedTxs,
-    };
-  };
+  const computeBatchFinancials = (b: Batch) => getBatchFinancials(b, transactions);
 
   // Global KPI summaries
   const summaryStats = useMemo(() => {
@@ -324,7 +216,7 @@ export default function LivestockBatches() {
       totalPurchasedAndAdded += (Number(b.initialCount) || 0) + (Number(b.addedCount) || 0);
       totalDead += Number(b.deadCount) || 0;
       totalSold += Number(b.soldCount) || 0;
-      totalSaleIncome += getBatchFinancials(b).totalIncome;
+      totalSaleIncome += getBatchFinancials(b, transactions).totalIncome;
     });
 
     const overallMortalityPct =
@@ -360,7 +252,7 @@ export default function LivestockBatches() {
   const openAddBatchModal = () => {
     setEditingBatch(null);
     const defaultSpecies: LivestockSpecies = speciesFilter !== 'ALL' ? speciesFilter : 'CHICKEN';
-    const meta = getSpeciesMeta(defaultSpecies);
+    const meta = getSpeciesMeta(SPECIES_LIST, defaultSpecies);
     const nextNum = batches.filter((b) => (b.species || 'OTHER') === defaultSpecies).length + 1;
     setBatchForm({
       species: defaultSpecies,
@@ -433,7 +325,7 @@ export default function LivestockBatches() {
     const unitPrice = Number(batchForm.unitPrice) || (initialQty > 0 && totalCost > 0 ? Math.round((totalCost / initialQty) * 100) / 100 : 0);
     const resolvedSupplier = parties.find((p) => p.id === batchForm.supplierId);
     const resolvedSupplierName = resolvedSupplier ? resolvedSupplier.name : batchForm.supplierName.trim();
-    const spMeta = getSpeciesMeta(batchForm.species);
+    const spMeta = getSpeciesMeta(SPECIES_LIST, batchForm.species);
 
     setIsSavingBatch(true);
     setBatchError(null);
@@ -451,7 +343,13 @@ export default function LivestockBatches() {
           return;
         }
 
-        await updateDoc(doc(db, 'batches', editingBatch.id), {
+        const hasPurchaseTx = transactions.some(
+          (tx) =>
+            tx.batchId === editingBatch.id &&
+            tx.type === 'EXPENSE' &&
+            (tx.notes?.includes('[Batch Purchase]') || tx.category === 'Livestock Purchase')
+        );
+        const batchUpdate: Record<string, any> = {
           batchName: batchForm.batchName.trim(),
           type: 'LIVESTOCK',
           species: batchForm.species,
@@ -464,7 +362,13 @@ export default function LivestockBatches() {
           purchaseTotalCost: totalCost,
           status: batchForm.status,
           notes: batchForm.notes.trim(),
-        });
+        };
+        if (!hasPurchaseTx) {
+          const oldCost = Number(editingBatch.purchaseTotalCost) || 0;
+          const curExp = Number(editingBatch.totalExpense) || 0;
+          batchUpdate.totalExpense = Math.max(0, curExp - oldCost + totalCost);
+        }
+        await updateDoc(doc(db, 'batches', editingBatch.id), batchUpdate);
       } else {
         const totalCostVal = Number(batchForm.purchaseTotalCost) || 0;
         if (saveMode === 'SAVE_AND_TX' && totalCostVal <= 0) {
@@ -598,8 +502,50 @@ export default function LivestockBatches() {
     }
   };
 
+  // Quick-add Buyer directly from the Sale modal
+  const handleQuickAddBuyer = async (data: { name: string; phone: string; address: string }) => {
+    if (!farmId) return null;
+    const docRef = await addDoc(collection(db, 'parties'), {
+      farmId,
+      name: data.name,
+      type: 'BUYER',
+      phone: data.phone,
+      address: data.address,
+      pendingBalance: 0,
+      balanceCategory: '',
+      balanceSubCategory: '',
+      balanceReason: '',
+      initialBalance: 0,
+      initialBalanceDateBS: new NepaliDate().format('YYYY MMMM DD'),
+    });
+    return { id: docRef.id, name: data.name };
+  };
+
+  // Quick-add Cash/Bank/Wallet Account directly from Sale / Event modal
+  const handleQuickAddAccount = async (data: {
+    name: string;
+    type: 'CASH' | 'BANK' | 'WALLET';
+    bankName?: string;
+    accountNumber?: string;
+  }) => {
+    if (!farmId) return null;
+    const docRef = await addDoc(collection(db, 'bankAccounts'), {
+      farmId,
+      name: data.name,
+      type: data.type,
+      bankName: data.bankName || '',
+      accountNumber: data.accountNumber || '',
+      initialBalance: 0,
+      currentBalance: 0,
+      status: 'ACTIVE',
+      createdAt: Date.now(),
+    });
+    return { id: docRef.id, name: data.name, type: data.type };
+  };
+
   // Open Quick Event Modal
   const openEventModal = (batch: Batch, type: QuickEventType) => {
+    const defaultCashAcc = accounts.find((a) => a.status !== 'INACTIVE' && a.type === 'CASH');
     setEventTargetBatch(batch);
     setEventType(type);
     setEventForm({
@@ -608,7 +554,9 @@ export default function LivestockBatches() {
       partyId: type === 'ADDITION' ? batch.supplierId || '' : '',
       partyName: type === 'ADDITION' ? batch.supplierName || '' : '',
       amount: '',
+      receivedAmount: '',
       paymentMethod: 'CASH',
+      accountId: defaultCashAcc?.id || '',
       addCreditDueToParty: false,
       notes: '',
     });
@@ -637,11 +585,34 @@ export default function LivestockBatches() {
     }
 
     const amount = Number(eventForm.amount) || 0;
+    const rawReceived = eventType === 'SALE' ? (Number(eventForm.receivedAmount) || 0) : amount;
+
+    if (eventType === 'SALE' && rawReceived > amount) {
+      setEventError(
+        language === 'ne'
+          ? 'प्राप्त रकम जम्मा बिक्री रकमभन्दा बढी हुन सक्दैन।'
+          : 'Received amount cannot exceed Total Sale Amount.'
+      );
+      return;
+    }
+
+    const receivedAmount = eventType === 'SALE' ? Math.max(0, Math.min(amount, rawReceived)) : amount;
+    const remainingAmount = eventType === 'SALE' ? Math.max(0, amount - receivedAmount) : 0;
+
     if ((eventType === 'ADDITION' || eventType === 'SALE') && saveMode === 'SAVE_AND_TX' && amount <= 0) {
       setEventError(
         language === 'ne'
-          ? 'Transaction मा थप्नको लागि रकम (Rs.) लेख्नुहोस्।'
-          : 'Please enter Amount (Rs.) to record in Transactions.'
+          ? 'Transaction मा थप्नको लागि जम्मा रकम (Rs.) लेख्नुहोस्।'
+          : 'Please enter Total Amount (Rs.) to record in Transactions.'
+      );
+      return;
+    }
+
+    if (eventType === 'SALE' && saveMode === 'SAVE_AND_TX' && remainingAmount > 0 && !eventForm.partyId) {
+      setEventError(
+        language === 'ne'
+          ? 'बाँकी रकम (उधारो) भएकोले कृपया क्रेता/ग्राहक छान्नुहोस् वा नयाँ थप्नुहोस्।'
+          : 'Please select or add a Buyer/Customer when there is a remaining credit balance.'
       );
       return;
     }
@@ -675,18 +646,42 @@ export default function LivestockBatches() {
 
         const shouldRecordTx =
           (eventType === 'SALE' || eventType === 'ADDITION') && saveMode === 'SAVE_AND_TX' && amount > 0;
-        const shouldAddCreditOnly =
-          (eventType === 'SALE' || eventType === 'ADDITION') &&
+        const needAccount =
+          shouldRecordTx && (eventType === 'ADDITION' || (eventType === 'SALE' && receivedAmount > 0));
+        const creditTxDue =
+          eventType === 'SALE' && shouldRecordTx && remainingAmount > 0 && Boolean(eventForm.partyId)
+            ? remainingAmount
+            : 0;
+
+        const creditOnlyDue =
           saveMode === 'SAVE_ONLY' &&
           eventForm.addCreditDueToParty &&
           Boolean(eventForm.partyId) &&
-          amount > 0;
+          amount > 0
+            ? eventType === 'SALE'
+              ? remainingAmount > 0
+                ? remainingAmount
+                : receivedAmount === 0
+                ? amount
+                : 0
+              : amount
+            : 0;
+
+        const shouldUpdatePartyDue = creditTxDue > 0 || creditOnlyDue > 0;
 
         let accRef: any = null;
         let accDoc: any = null;
         let resolvedAccountId = '';
-        if (shouldRecordTx) {
-          const match = accounts.find((a) => a.type === eventForm.paymentMethod);
+        if (needAccount) {
+          const activeList = accounts.filter((a) => a.status !== 'INACTIVE');
+          const match =
+            (eventForm.accountId
+              ? activeList.find((a) => a.id === eventForm.accountId) ||
+                accounts.find((a) => a.id === eventForm.accountId)
+              : null) ||
+            activeList.find((a) => a.type === eventForm.paymentMethod) ||
+            accounts.find((a) => a.type === eventForm.paymentMethod);
+
           if (match) {
             resolvedAccountId = match.id;
             accRef = doc(db, 'bankAccounts', match.id);
@@ -696,7 +691,7 @@ export default function LivestockBatches() {
 
         let partyRef: any = null;
         let partyDoc: any = null;
-        if (shouldAddCreditOnly && eventForm.partyId) {
+        if (shouldUpdatePartyDue && eventForm.partyId) {
           partyRef = doc(db, 'parties', eventForm.partyId);
           partyDoc = await transaction.get(partyRef);
         }
@@ -710,9 +705,12 @@ export default function LivestockBatches() {
           if (!shouldRecordTx && amount > 0) {
             updatePayload.purchaseTotalCost = (Number(currentBatch.purchaseTotalCost) || 0) + amount;
           }
+          if (amount > 0) {
+            updatePayload.totalExpense = (Number(currentBatch.totalExpense) || 0) + amount;
+          }
         } else if (eventType === 'SALE') {
           updatePayload.soldCount = (Number(currentBatch.soldCount) || 0) + qty;
-          if (!shouldRecordTx && amount > 0) {
+          if (amount > 0) {
             updatePayload.totalIncome = (Number(currentBatch.totalIncome) || 0) + amount;
           }
         }
@@ -720,10 +718,14 @@ export default function LivestockBatches() {
         transaction.update(batchRef, updatePayload);
 
         let txId = '';
-        if (shouldRecordTx) {
+        let creditTxId = '';
+        const spLabel = getSpeciesMeta(SPECIES_LIST, currentBatch.species).labelEn;
+
+        if (needAccount) {
           const txRef = doc(collection(db, 'transactions'));
           txId = txRef.id;
           const isIncome = eventType === 'SALE';
+          const cashAmt = isIncome ? receivedAmount : amount;
 
           if (!resolvedAccountId) {
             accRef = doc(collection(db, 'bankAccounts'));
@@ -734,23 +736,22 @@ export default function LivestockBatches() {
               accountNumber: '',
               bankName: '',
               initialBalance: 0,
-              currentBalance: isIncome ? amount : -amount,
+              currentBalance: isIncome ? cashAmt : -cashAmt,
               status: 'ACTIVE',
               createdAt: Date.now(),
             });
             resolvedAccountId = accRef.id;
           } else if (accDoc && accDoc.exists()) {
-            const delta = isIncome ? amount : -amount;
+            const delta = isIncome ? cashAmt : -cashAmt;
             transaction.update(accRef, {
               currentBalance: (Number(accDoc.data().currentBalance) || 0) + delta,
             });
           }
 
-          const spLabel = getSpeciesMeta(currentBatch.species).labelEn;
           transaction.set(txRef, {
             farmId,
             type: isIncome ? 'INCOME' : 'EXPENSE',
-            amount,
+            amount: cashAmt,
             category: isIncome ? 'Livestock Sale' : 'Livestock Purchase',
             subCategory: spLabel,
             partyId: eventForm.partyId || '',
@@ -759,13 +760,59 @@ export default function LivestockBatches() {
             paymentMethod: eventForm.paymentMethod,
             partyBalanceEffect: 'NONE',
             dateBS: eventForm.dateBS,
-            notes: `${isIncome ? 'Sale' : 'Added Stock'}: ${currentBatch.batchName} (${qty} pcs)${eventForm.notes.trim() ? ` - ${eventForm.notes.trim()}` : ''}`,
+            notes: `${isIncome ? 'Sale' : 'Added Stock'}: ${currentBatch.batchName} (${qty} pcs)${
+              isIncome && remainingAmount > 0 ? ` [Paid: Rs. ${receivedAmount}, Due: Rs. ${remainingAmount}]` : ''
+            }${eventForm.notes.trim() ? ` - ${eventForm.notes.trim()}` : ''}`,
             createdAt: Date.now(),
             createdBy: 'user',
           });
-        } else if (shouldAddCreditOnly && partyDoc && partyDoc.exists()) {
+        }
+
+        if (creditTxDue > 0 && partyDoc && partyDoc.exists()) {
           const curPending = Number(partyDoc.data().pendingBalance) || 0;
-          transaction.update(partyRef, { pendingBalance: curPending + amount });
+          transaction.update(partyRef, {
+            pendingBalance: curPending + creditTxDue,
+            ...(!partyDoc.data().balanceCategory
+              ? { balanceCategory: 'Livestock Sale', balanceSubCategory: spLabel }
+              : {}),
+          });
+
+          const creditTxRef = doc(collection(db, 'transactions'));
+          if (!txId) {
+            txId = creditTxRef.id;
+          } else {
+            creditTxId = creditTxRef.id;
+          }
+
+          transaction.set(creditTxRef, {
+            farmId,
+            type: 'INCOME',
+            amount: creditTxDue,
+            category: 'Livestock Sale',
+            subCategory: spLabel,
+            partyId: eventForm.partyId,
+            batchId: eventTargetBatch.id,
+            accountId: null,
+            paymentMethod: 'CREDIT',
+            partyBalanceEffect: 'ADD_DUE',
+            dateBS: eventForm.dateBS,
+            notes: `Sale (Credit Due): ${currentBatch.batchName} (${qty} pcs)${
+              eventForm.notes.trim() ? ` - ${eventForm.notes.trim()}` : ''
+            }`,
+            createdAt: Date.now() + 1,
+            createdBy: 'user',
+          });
+        } else if (creditOnlyDue > 0 && partyDoc && partyDoc.exists()) {
+          const curPending = Number(partyDoc.data().pendingBalance) || 0;
+          transaction.update(partyRef, {
+            pendingBalance: curPending + creditOnlyDue,
+            ...(!partyDoc.data().balanceCategory
+              ? {
+                  balanceCategory: eventType === 'SALE' ? 'Livestock Sale' : 'Livestock Purchase',
+                  balanceSubCategory: spLabel,
+                }
+              : {}),
+          });
         }
 
         const logRef = doc(collection(db, 'livestockLogs'));
@@ -780,9 +827,20 @@ export default function LivestockBatches() {
           partyId: eventForm.partyId || '',
           partyName: resolvedPartyName,
           amount,
-          notes: eventForm.notes.trim() || (shouldAddCreditOnly ? (language === 'ne' ? 'उधारो' : 'Credit') : ''),
+          ...(eventType === 'SALE'
+            ? {
+                receivedAmount,
+                remainingAmount,
+              }
+            : {}),
+          notes:
+            eventForm.notes.trim() ||
+            (creditOnlyDue > 0 ? (language === 'ne' ? 'उधारो' : 'Credit') : ''),
           transactionId: txId,
-          ...(shouldAddCreditOnly ? { creditOnlyPartyId: eventForm.partyId } : {}),
+          ...(creditTxId ? { creditTransactionId: creditTxId } : {}),
+          ...(creditOnlyDue > 0
+            ? { creditOnlyPartyId: eventForm.partyId, creditOnlyAmount: creditOnlyDue }
+            : {}),
           createdAt: Date.now(),
         });
       });
@@ -804,13 +862,20 @@ export default function LivestockBatches() {
       await runTransaction(db, async (transaction) => {
         const batchRef = doc(db, 'batches', historyBatch.id);
         const batchSnap = await transaction.get(batchRef);
-        let txSnap: any = null;
-        let accSnap: any = null;
-        let partySnap: any = null;
 
-        if (log.transactionId) {
-          const txRef = doc(db, 'transactions', log.transactionId);
-          txSnap = await transaction.get(txRef);
+        const txIdsToRevert = [log.transactionId, log.creditTransactionId].filter(
+          (id): id is string => Boolean(id)
+        );
+        const txDetails: Array<{
+          txSnap: any;
+          accSnap: any;
+          partySnap: any;
+        }> = [];
+
+        for (const tid of txIdsToRevert) {
+          const txSnap = await transaction.get(doc(db, 'transactions', tid));
+          let accSnap: any = null;
+          let partySnap: any = null;
           if (txSnap.exists()) {
             const txData = txSnap.data() as Transaction;
             if (txData.accountId && txData.paymentMethod !== 'CREDIT') {
@@ -820,45 +885,64 @@ export default function LivestockBatches() {
               partySnap = await transaction.get(doc(db, 'parties', txData.partyId));
             }
           }
+          txDetails.push({ txSnap, accSnap, partySnap });
         }
 
         let creditOnlyPartySnap: any = null;
         const creditOnlyPartyId = (log as any).creditOnlyPartyId;
-        if (creditOnlyPartyId && log.amount) {
+        const creditOnlyAmount =
+          Number((log as any).creditOnlyAmount) ||
+          (log.remainingAmount && log.remainingAmount > 0 ? Number(log.remainingAmount) : Number(log.amount) || 0);
+        if (creditOnlyPartyId && creditOnlyAmount > 0) {
           creditOnlyPartySnap = await transaction.get(doc(db, 'parties', creditOnlyPartyId));
         }
 
         if (batchSnap.exists()) {
           const bd = batchSnap.data() as Batch;
           const updates: Record<string, any> = {};
+          const logAmt = Number(log.amount) || 0;
           if (log.eventType === 'MORTALITY') {
             updates.deadCount = Math.max(0, (Number(bd.deadCount) || 0) - log.quantity);
           } else if (log.eventType === 'ADDITION') {
             updates.addedCount = Math.max(0, (Number(bd.addedCount) || 0) - log.quantity);
+            if (logAmt > 0) {
+              updates.totalExpense = Math.max(0, (Number(bd.totalExpense) || 0) - logAmt);
+              if (!log.transactionId) {
+                updates.purchaseTotalCost = Math.max(0, (Number(bd.purchaseTotalCost) || 0) - logAmt);
+              }
+            }
           } else if (log.eventType === 'SALE') {
             updates.soldCount = Math.max(0, (Number(bd.soldCount) || 0) - log.quantity);
+            if (logAmt > 0) {
+              updates.totalIncome = Math.max(0, (Number(bd.totalIncome) || 0) - logAmt);
+            }
           }
           transaction.update(batchRef, updates);
         }
 
-        if (txSnap && txSnap.exists()) {
-          const txData = txSnap.data() as Transaction;
-          if (accSnap && accSnap.exists()) {
-            const isInflow = txData.type === 'INCOME' || txData.type === 'CAPITAL_INFLOW';
-            const revertAmt = isInflow ? -txData.amount : txData.amount;
-            transaction.update(accSnap.ref, {
-              currentBalance: (Number(accSnap.data().currentBalance) || 0) + revertAmt,
-            });
+        for (const { txSnap, accSnap, partySnap } of txDetails) {
+          if (txSnap && txSnap.exists()) {
+            const txData = txSnap.data() as Transaction;
+            const txAmt = Number(txData.amount) || 0;
+            if (accSnap && accSnap.exists()) {
+              const isInflow = txData.type === 'INCOME' || txData.type === 'CAPITAL_INFLOW';
+              const revertAmt = isInflow ? -txAmt : txAmt;
+              transaction.update(accSnap.ref, {
+                currentBalance: (Number(accSnap.data().currentBalance) || 0) + revertAmt,
+              });
+            }
+            if (partySnap && partySnap.exists()) {
+              transaction.update(partySnap.ref, {
+                pendingBalance: (Number(partySnap.data().pendingBalance) || 0) - txAmt,
+              });
+            }
+            transaction.delete(txSnap.ref);
           }
-          if (partySnap && partySnap.exists()) {
-            transaction.update(partySnap.ref, {
-              pendingBalance: (Number(partySnap.data().pendingBalance) || 0) - txData.amount,
-            });
-          }
-          transaction.delete(txSnap.ref);
-        } else if (creditOnlyPartySnap && creditOnlyPartySnap.exists() && log.amount) {
+        }
+
+        if (txDetails.length === 0 && creditOnlyPartySnap && creditOnlyPartySnap.exists() && creditOnlyAmount > 0) {
           transaction.update(creditOnlyPartySnap.ref, {
-            pendingBalance: (Number(creditOnlyPartySnap.data().pendingBalance) || 0) - log.amount,
+            pendingBalance: (Number(creditOnlyPartySnap.data().pendingBalance) || 0) - creditOnlyAmount,
           });
         }
 
@@ -871,6 +955,409 @@ export default function LivestockBatches() {
     }
   };
 
+  // Edit a log entry atomically from History modal
+  const handleSaveEditLog = async (log: LivestockLog, edited: EditLivestockLogPayload) => {
+    if (!farmId || !historyBatch) return;
+
+    const newQty = Number(edited.quantity);
+    const minQty = log.eventType === 'INITIAL' ? 0 : 1;
+    if (isNaN(newQty) || newQty < minQty) {
+      throw new Error(
+        language === 'ne'
+          ? `कृपया ${minQty} वा सोभन्दा बढी संख्या लेख्नुहोस्।`
+          : `Quantity must be at least ${minQty}.`
+      );
+    }
+
+    const newAmount = Math.max(0, Number(edited.amount) || 0);
+    const newReceived = log.eventType === 'SALE' ? Math.max(0, Number(edited.receivedAmount) || 0) : newAmount;
+    if (log.eventType === 'SALE' && newReceived > newAmount) {
+      throw new Error(
+        language === 'ne'
+          ? 'प्राप्त रकम जम्मा बिक्री रकमभन्दा बढी हुन सक्दैन।'
+          : 'Received amount cannot exceed Total Sale Amount.'
+      );
+    }
+    const newRemaining = log.eventType === 'SALE' ? Math.max(0, newAmount - newReceived) : 0;
+
+    const selectedParty = edited.partyId ? parties.find((p) => p.id === edited.partyId) : undefined;
+    const resolvedPartyName = selectedParty ? selectedParty.name : edited.partyName.trim();
+
+    await runTransaction(db, async (transaction) => {
+      const batchRef = doc(db, 'batches', historyBatch.id);
+      const batchSnap = await transaction.get(batchRef);
+      if (!batchSnap.exists()) throw new Error('Batch not found');
+      const currentBatch = batchSnap.data() as Batch;
+
+      const oldQty = Number(log.quantity) || 0;
+      const qtyDelta = newQty - oldQty;
+      const currentAlive =
+        (Number(currentBatch.initialCount) || 0) +
+        (Number(currentBatch.addedCount) || 0) -
+        (Number(currentBatch.deadCount) || 0) -
+        (Number(currentBatch.soldCount) || 0);
+
+      if (log.eventType === 'MORTALITY' || log.eventType === 'SALE') {
+        if (currentAlive - qtyDelta < 0) {
+          throw new Error(
+            language === 'ne'
+              ? 'सच्याइएको संख्या हाल जिउँदो मौजदातभन्दा बढी भयो।'
+              : 'Updated quantity exceeds currently alive stock.'
+          );
+        }
+      } else if (currentAlive + qtyDelta < 0) {
+        throw new Error(
+          language === 'ne'
+            ? 'खरिद/थप संख्या पहिले नै मृत्यु र बिक्री भएको संख्याभन्दा कम हुन सक्दैन।'
+            : 'Updated quantity cannot be less than already dead and sold stock.'
+        );
+      }
+
+      // READS PHASE: read all existing transactions, accounts, and parties before any writes
+      const oldTxIds = [log.transactionId, log.creditTransactionId].filter(
+        (id): id is string => Boolean(id)
+      );
+      const oldTxSnaps = [];
+      for (const tid of oldTxIds) {
+        oldTxSnaps.push(await transaction.get(doc(db, 'transactions', tid)));
+      }
+
+      const hasLinkedTx = oldTxSnaps.some((s) => s.exists());
+      const accIdsToRead = new Set<string>();
+      const partyIdsToRead = new Set<string>();
+
+      for (const s of oldTxSnaps) {
+        if (!s.exists()) continue;
+        const d = s.data() as Transaction;
+        if (d.accountId && d.paymentMethod !== 'CREDIT') accIdsToRead.add(d.accountId);
+        if (d.partyId && d.partyBalanceEffect === 'ADD_DUE') partyIdsToRead.add(d.partyId);
+      }
+
+      const oldCreditOnlyPartyId = (log as any).creditOnlyPartyId as string | undefined;
+      const oldCreditOnlyAmount =
+        Number((log as any).creditOnlyAmount) ||
+        (log.remainingAmount && log.remainingAmount > 0
+          ? Number(log.remainingAmount)
+          : Number(log.amount) || 0);
+      if (oldCreditOnlyPartyId) partyIdsToRead.add(oldCreditOnlyPartyId);
+
+      const needNewPaidTx =
+        hasLinkedTx &&
+        ((log.eventType === 'SALE' && newReceived > 0) ||
+          ((log.eventType === 'ADDITION' || log.eventType === 'INITIAL') && newAmount > 0));
+
+      let targetAccountId = '';
+      if (needNewPaidTx) {
+        const activeList = accounts.filter((a) => a.status !== 'INACTIVE');
+        const match =
+          (edited.accountId
+            ? activeList.find((a) => a.id === edited.accountId && a.type === edited.paymentMethod)
+            : null) ||
+          activeList.find((a) => a.type === edited.paymentMethod) ||
+          accounts.find((a) => a.type === edited.paymentMethod);
+        if (match) {
+          targetAccountId = match.id;
+          accIdsToRead.add(match.id);
+        }
+      }
+
+      if (edited.partyId && ((hasLinkedTx && log.eventType === 'SALE' && newRemaining > 0) || oldCreditOnlyPartyId)) {
+        partyIdsToRead.add(edited.partyId);
+      }
+
+      const accMap = new Map<string, { ref: any; balance: number; dirty: boolean }>();
+      for (const aid of accIdsToRead) {
+        const ref = doc(db, 'bankAccounts', aid);
+        const snap = await transaction.get(ref);
+        if (snap.exists()) {
+          accMap.set(aid, { ref, balance: Number(snap.data().currentBalance) || 0, dirty: false });
+        }
+      }
+
+      const partyMap = new Map<string, { ref: any; pending: number; data: any; dirty: boolean }>();
+      for (const pid of partyIdsToRead) {
+        const ref = doc(db, 'parties', pid);
+        const snap = await transaction.get(ref);
+        if (snap.exists()) {
+          partyMap.set(pid, {
+            ref,
+            pending: Number(snap.data().pendingBalance) || 0,
+            data: snap.data(),
+            dirty: false,
+          });
+        }
+      }
+
+      // WRITES PHASE
+      const oldAmt = Number(log.amount) || 0;
+      const amtDelta = newAmount - oldAmt;
+      const batchUpdates: Record<string, any> = {};
+
+      if (log.eventType === 'MORTALITY') {
+        batchUpdates.deadCount = Math.max(0, (Number(currentBatch.deadCount) || 0) + qtyDelta);
+      } else if (log.eventType === 'SALE') {
+        batchUpdates.soldCount = Math.max(0, (Number(currentBatch.soldCount) || 0) + qtyDelta);
+        batchUpdates.totalIncome = Math.max(0, (Number(currentBatch.totalIncome) || 0) + amtDelta);
+      } else if (log.eventType === 'ADDITION') {
+        batchUpdates.addedCount = Math.max(0, (Number(currentBatch.addedCount) || 0) + qtyDelta);
+        batchUpdates.totalExpense = Math.max(0, (Number(currentBatch.totalExpense) || 0) + amtDelta);
+        if (!hasLinkedTx) {
+          batchUpdates.purchaseTotalCost = Math.max(0, (Number(currentBatch.purchaseTotalCost) || 0) + amtDelta);
+        }
+      } else if (log.eventType === 'INITIAL') {
+        batchUpdates.initialCount = newQty;
+        batchUpdates.startDateBS = edited.dateBS;
+        batchUpdates.supplierId = edited.partyId || '';
+        batchUpdates.supplierName = resolvedPartyName;
+        batchUpdates.purchaseTotalCost = newAmount;
+        batchUpdates.unitPrice =
+          newQty > 0 && newAmount > 0 ? Math.round((newAmount / newQty) * 100) / 100 : 0;
+        batchUpdates.totalExpense = Math.max(0, (Number(currentBatch.totalExpense) || 0) + amtDelta);
+        if (edited.notes) {
+          batchUpdates.notes = edited.notes;
+        }
+      }
+      transaction.update(batchRef, batchUpdates);
+
+      const spLabel = getSpeciesMeta(SPECIES_LIST, currentBatch.species).labelEn;
+      let nextTxId = '';
+      let nextCreditTxId = '';
+      let nextCreditOnlyPartyId = oldCreditOnlyPartyId || '';
+      let nextCreditOnlyAmount = oldCreditOnlyAmount;
+
+      if (hasLinkedTx) {
+        for (const s of oldTxSnaps) {
+          if (!s.exists()) continue;
+          const txData = s.data() as Transaction;
+          const txAmt = Number(txData.amount) || 0;
+          if (txData.accountId && txData.paymentMethod !== 'CREDIT') {
+            const entry = accMap.get(txData.accountId);
+            if (entry) {
+              const isInflow = txData.type === 'INCOME' || txData.type === 'CAPITAL_INFLOW';
+              entry.balance += isInflow ? -txAmt : txAmt;
+              entry.dirty = true;
+            }
+          }
+          if (txData.partyId && txData.partyBalanceEffect === 'ADD_DUE') {
+            const pEntry = partyMap.get(txData.partyId);
+            if (pEntry) {
+              pEntry.pending -= txAmt;
+              pEntry.dirty = true;
+            }
+          }
+          transaction.delete(s.ref);
+        }
+
+        if (log.eventType === 'SALE') {
+          if (newReceived > 0) {
+            const paidTxRef = doc(collection(db, 'transactions'));
+            nextTxId = paidTxRef.id;
+            let resolvedAccId = targetAccountId;
+            if (!resolvedAccId) {
+              const newAccRef = doc(collection(db, 'bankAccounts'));
+              transaction.set(newAccRef, {
+                farmId,
+                name:
+                  edited.paymentMethod === 'CASH'
+                    ? 'Cash'
+                    : edited.paymentMethod === 'BANK'
+                    ? 'Bank'
+                    : 'Wallet',
+                type: edited.paymentMethod,
+                accountNumber: '',
+                bankName: '',
+                initialBalance: 0,
+                currentBalance: newReceived,
+                status: 'ACTIVE',
+                createdAt: Date.now(),
+              });
+              resolvedAccId = newAccRef.id;
+            } else {
+              const entry = accMap.get(resolvedAccId);
+              if (entry) {
+                entry.balance += newReceived;
+                entry.dirty = true;
+              }
+            }
+
+            transaction.set(paidTxRef, {
+              farmId,
+              type: 'INCOME',
+              amount: newReceived,
+              category: 'Livestock Sale',
+              subCategory: spLabel,
+              partyId: edited.partyId || '',
+              batchId: historyBatch.id,
+              accountId: resolvedAccId,
+              paymentMethod: edited.paymentMethod,
+              partyBalanceEffect: 'NONE',
+              dateBS: edited.dateBS,
+              notes: `Sale: ${currentBatch.batchName} (${newQty} pcs)${
+                newRemaining > 0 ? ` [Paid: Rs. ${newReceived}, Due: Rs. ${newRemaining}]` : ''
+              }${edited.notes ? ` - ${edited.notes}` : ''}`,
+              createdAt: log.createdAt || Date.now(),
+              createdBy: 'user',
+            });
+          }
+
+          if (newRemaining > 0 && edited.partyId) {
+            const pEntry = partyMap.get(edited.partyId);
+            if (pEntry) {
+              pEntry.pending += newRemaining;
+              pEntry.dirty = true;
+            }
+            const creditTxRef = doc(collection(db, 'transactions'));
+            if (!nextTxId) {
+              nextTxId = creditTxRef.id;
+            } else {
+              nextCreditTxId = creditTxRef.id;
+            }
+            transaction.set(creditTxRef, {
+              farmId,
+              type: 'INCOME',
+              amount: newRemaining,
+              category: 'Livestock Sale',
+              subCategory: spLabel,
+              partyId: edited.partyId,
+              batchId: historyBatch.id,
+              accountId: null,
+              paymentMethod: 'CREDIT',
+              partyBalanceEffect: 'ADD_DUE',
+              dateBS: edited.dateBS,
+              notes: `Sale (Credit Due): ${currentBatch.batchName} (${newQty} pcs)${
+                edited.notes ? ` - ${edited.notes}` : ''
+              }`,
+              createdAt: (log.createdAt || Date.now()) + 1,
+              createdBy: 'user',
+            });
+          }
+        } else if ((log.eventType === 'ADDITION' || log.eventType === 'INITIAL') && newAmount > 0) {
+          const expTxRef = doc(collection(db, 'transactions'));
+          nextTxId = expTxRef.id;
+          let resolvedAccId = targetAccountId;
+          if (!resolvedAccId) {
+            const newAccRef = doc(collection(db, 'bankAccounts'));
+            transaction.set(newAccRef, {
+              farmId,
+              name:
+                edited.paymentMethod === 'CASH'
+                  ? 'Cash'
+                  : edited.paymentMethod === 'BANK'
+                  ? 'Bank'
+                  : 'Wallet',
+              type: edited.paymentMethod,
+              accountNumber: '',
+              bankName: '',
+              initialBalance: 0,
+              currentBalance: -newAmount,
+              status: 'ACTIVE',
+              createdAt: Date.now(),
+            });
+            resolvedAccId = newAccRef.id;
+          } else {
+            const entry = accMap.get(resolvedAccId);
+            if (entry) {
+              entry.balance -= newAmount;
+              entry.dirty = true;
+            }
+          }
+
+          transaction.set(expTxRef, {
+            farmId,
+            type: 'EXPENSE',
+            amount: newAmount,
+            category: 'Livestock Purchase',
+            subCategory: spLabel,
+            partyId: edited.partyId || '',
+            batchId: historyBatch.id,
+            accountId: resolvedAccId,
+            paymentMethod: edited.paymentMethod,
+            partyBalanceEffect: 'NONE',
+            dateBS: edited.dateBS,
+            notes:
+              log.eventType === 'INITIAL'
+                ? `[Batch Purchase] ${currentBatch.batchName} (${newQty} pcs)${edited.notes ? ` - ${edited.notes}` : ''}`
+                : `Added Stock: ${currentBatch.batchName} (${newQty} pcs)${edited.notes ? ` - ${edited.notes}` : ''}`,
+            createdAt: log.createdAt || Date.now(),
+            createdBy: 'user',
+          });
+        }
+      } else if (oldCreditOnlyPartyId) {
+        const oldEntry = partyMap.get(oldCreditOnlyPartyId);
+        if (oldEntry && oldCreditOnlyAmount > 0) {
+          oldEntry.pending -= oldCreditOnlyAmount;
+          oldEntry.dirty = true;
+        }
+        const newDue =
+          log.eventType === 'SALE'
+            ? newRemaining > 0
+              ? newRemaining
+              : newReceived === 0
+              ? newAmount
+              : 0
+            : newAmount;
+        if (edited.partyId && newDue > 0) {
+          const targetEntry = partyMap.get(edited.partyId);
+          if (targetEntry) {
+            targetEntry.pending += newDue;
+            targetEntry.dirty = true;
+          }
+          nextCreditOnlyPartyId = edited.partyId;
+          nextCreditOnlyAmount = newDue;
+        } else {
+          nextCreditOnlyPartyId = '';
+          nextCreditOnlyAmount = 0;
+        }
+      }
+
+      accMap.forEach((entry) => {
+        if (entry.dirty) {
+          transaction.update(entry.ref, { currentBalance: entry.balance });
+        }
+      });
+
+      partyMap.forEach((entry, pid) => {
+        if (entry.dirty) {
+          const shouldEnrichCat =
+            log.eventType === 'SALE' && pid === edited.partyId && newRemaining > 0 && !entry.data.balanceCategory;
+          transaction.update(entry.ref, {
+            pendingBalance: entry.pending,
+            ...(shouldEnrichCat
+              ? { balanceCategory: 'Livestock Sale', balanceSubCategory: spLabel }
+              : {}),
+          });
+        }
+      });
+
+      transaction.update(doc(db, 'livestockLogs', log.id), {
+        quantity: newQty,
+        dateBS: edited.dateBS,
+        partyId: edited.partyId || '',
+        partyName: resolvedPartyName,
+        amount: newAmount,
+        notes: edited.notes,
+        ...(log.eventType === 'SALE'
+          ? {
+              receivedAmount: newReceived,
+              remainingAmount: newRemaining,
+            }
+          : {}),
+        ...(hasLinkedTx
+          ? {
+              transactionId: nextTxId,
+              creditTransactionId: nextCreditTxId,
+            }
+          : {}),
+        ...(!hasLinkedTx && oldCreditOnlyPartyId
+          ? {
+              creditOnlyPartyId: nextCreditOnlyPartyId,
+              creditOnlyAmount: nextCreditOnlyAmount,
+            }
+          : {}),
+      });
+    });
+  };
+
   const handleToggleStatus = async (b: Batch) => {
     const nextStatus = b.status === 'ACTIVE' ? 'COMPLETED' : 'ACTIVE';
     await updateDoc(doc(db, 'batches', b.id), { status: nextStatus });
@@ -880,10 +1367,22 @@ export default function LivestockBatches() {
     if (!deleteTargetBatch || isDeletingBatch) return;
     setIsDeletingBatch(true);
     try {
-      // Delete associated livestockLogs
       const batchLogs = logs.filter((l) => l.batchId === deleteTargetBatch.id);
-      await Promise.all(batchLogs.map((l) => deleteDoc(doc(db, 'livestockLogs', l.id))));
-      await deleteDoc(doc(db, 'batches', deleteTargetBatch.id));
+      const CHUNK_SIZE = 450;
+      for (let i = 0; i < batchLogs.length; i += CHUNK_SIZE) {
+        const chunk = batchLogs.slice(i, i + CHUNK_SIZE);
+        const wb = writeBatch(db);
+        chunk.forEach((l) => wb.delete(doc(db, 'livestockLogs', l.id)));
+        if (i + CHUNK_SIZE >= batchLogs.length) {
+          wb.delete(doc(db, 'batches', deleteTargetBatch.id));
+        }
+        await wb.commit();
+      }
+      if (batchLogs.length === 0) {
+        const wb = writeBatch(db);
+        wb.delete(doc(db, 'batches', deleteTargetBatch.id));
+        await wb.commit();
+      }
       if (historyBatch?.id === deleteTargetBatch.id) {
         setHistoryBatch(null);
       }
@@ -1055,961 +1554,88 @@ export default function LivestockBatches() {
       </div>
 
       {/* Main Bordered Table */}
-      <div className="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
-        {loading ? (
-          <div className="p-12 flex justify-center">
-            <div className="w-7 h-7 border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin" />
-          </div>
-        ) : filteredBatches.length === 0 ? (
-          <div className="p-12 text-center space-y-3">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
-              <Bird size={24} />
-            </div>
-            <p className="text-stone-600 font-medium">
-              {language === 'ne'
-                ? 'कुनै पशुपन्छी ब्याच फेला परेन। नयाँ ब्याच थप्नुहोस्!'
-                : 'No livestock batches found. Add your first batch!'}
-            </p>
-            <button
-              onClick={openAddBatchModal}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white text-sm font-semibold rounded-xl hover:bg-emerald-700"
-            >
-              <Plus size={16} />
-              <span>{t.addLivestockBatch || 'Add Livestock Batch'}</span>
-            </button>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse [&_th]:border [&_th]:border-stone-200 [&_td]:border [&_td]:border-stone-200 text-sm">
-              <thead className="bg-stone-50 text-stone-600 text-xs uppercase tracking-wider">
-                <tr>
-                  <th className="py-3 px-3 text-center w-px whitespace-nowrap">{language === 'ne' ? 'क्र.सं.' : '#'}</th>
-                  <th className="py-3 px-3">{language === 'ne' ? 'ब्याच र प्रकार' : 'Batch & Type'}</th>
-                  <th className="py-3 px-3">{language === 'ne' ? 'आपूर्तिकर्ता' : 'Supplier'}</th>
-                  <th className="py-3 px-3 w-px whitespace-nowrap">{t.date || 'Date (B.S.)'}</th>
-                  <th className="py-3 px-3 text-right whitespace-nowrap">{t.initialQuantity || 'Purchased'}</th>
-                  <th className="py-3 px-3 text-right whitespace-nowrap">{t.addedQuantity || 'Added'}</th>
-                  <th className="py-3 px-3 text-right whitespace-nowrap text-rose-700">{t.mortalityDead || 'Dead'}</th>
-                  <th className="py-3 px-3 text-right whitespace-nowrap text-indigo-700">{t.soldQuantity || 'Sold'}</th>
-                  <th className="py-3 px-3 text-right whitespace-nowrap text-emerald-700">{t.currentAlive || 'Alive'}</th>
-                  <th className="py-3 px-3 text-right whitespace-nowrap">{language === 'ne' ? 'खर्च / आम्दानी' : 'Cost / Income'}</th>
-                  <th className="py-3 px-3 text-center whitespace-nowrap">{t.actions || 'Actions'}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-200">
-                {filteredBatches.map((b, idx) => {
-                  const alive = getAliveCount(b);
-                  const fin = getBatchFinancials(b);
-                  const mortPct = getMortalityPercent(b);
-                  return (
-                    <tr key={b.id} className="hover:bg-stone-50/70 transition-colors">
-                      <td className="py-3 px-3 text-center text-stone-400 font-medium tabular-nums">{idx + 1}</td>
-                      <td className="py-3 px-3 min-w-[170px]">
-                        <div className="font-bold text-stone-800">{b.batchName}</div>
-                        <div className="text-xs text-stone-500 mt-0.5">
-                          {getSpeciesLabel(b.species)} ·{' '}
-                          <span className={b.status === 'ACTIVE' ? 'text-emerald-700 font-semibold' : 'text-stone-500'}>
-                            {b.status === 'ACTIVE' ? t.active || 'Active' : t.completed || 'Completed'}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 min-w-[140px]">
-                        <div className="font-medium text-stone-700">{getSupplierDisplay(b)}</div>
-                        {b.unitPrice ? (
-                          <div className="text-xs text-stone-400 tabular-nums">
-                            @ {formatCurrency(b.unitPrice)}
-                          </div>
-                        ) : null}
-                      </td>
-                      <td className="py-3 px-3 w-px whitespace-nowrap text-xs text-stone-600 tabular-nums">
-                        {formatDate(b.startDateBS)}
-                      </td>
-                      <td className="py-3 px-3 text-right font-semibold text-stone-800 tabular-nums">
-                        {formatNumber(b.initialCount || 0)}
-                      </td>
-                      <td className="py-3 px-3 text-right font-medium text-sky-700 tabular-nums">
-                        {formatNumber(b.addedCount || 0)}
-                      </td>
-                      <td className="py-3 px-3 text-right tabular-nums">
-                        <div className="font-bold text-rose-600">{formatNumber(b.deadCount || 0)}</div>
-                        <div className="text-[11px] text-stone-400">{mortPct}%</div>
-                      </td>
-                      <td className="py-3 px-3 text-right font-semibold text-indigo-700 tabular-nums">
-                        {formatNumber(b.soldCount || 0)}
-                      </td>
-                      <td className="py-3 px-3 text-right tabular-nums">
-                        <span className="font-extrabold text-base text-emerald-700">{formatNumber(alive)}</span>
-                      </td>
-                      <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
-                        <div className="text-xs text-rose-600">
-                          {language === 'ne' ? 'खर्च' : 'Exp'}: {formatCurrency(fin.totalExpense)}
-                        </div>
-                        <div className="text-xs text-emerald-700 font-semibold">
-                          {language === 'ne' ? 'आम्दानी' : 'Inc'}: {formatCurrency(fin.totalIncome)}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-1">
-                          <button
-                            onClick={() => openEventModal(b, 'MORTALITY')}
-                            disabled={alive <= 0}
-                            title={t.recordMortality || 'Record Death'}
-                            className="px-2 py-1 text-xs font-semibold rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 disabled:opacity-40"
-                          >
-                            {t.recordMortality || '+ Death'}
-                          </button>
-                          <button
-                            onClick={() => openEventModal(b, 'SALE')}
-                            disabled={alive <= 0}
-                            title={t.recordSale || 'Record Sale'}
-                            className="px-2 py-1 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 disabled:opacity-40"
-                          >
-                            {t.recordSale || '+ Sale'}
-                          </button>
-                          <button
-                            onClick={() => openEventModal(b, 'ADDITION')}
-                            title={t.recordAddition || 'Add Stock'}
-                            className="px-2 py-1 text-xs font-semibold rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 border border-sky-200"
-                          >
-                            {t.recordAddition || '+ Add'}
-                          </button>
-                          <button
-                            onClick={() => setHistoryBatch(b)}
-                            title={t.viewBatchHistory || 'Batch History'}
-                            className="p-1.5 text-stone-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg"
-                          >
-                            <History size={16} />
-                          </button>
-                          <button
-                            onClick={() => openEditBatchModal(b)}
-                            title={t.edit || 'Edit'}
-                            className="p-1.5 text-stone-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg"
-                          >
-                            <Edit2 size={16} />
-                          </button>
-                          <button
-                            onClick={() => setDeleteTargetBatch(b)}
-                            title={t.delete || 'Delete'}
-                            className="p-1.5 text-stone-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg"
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      <LivestockBatchTable
+        language={language}
+        t={t}
+        loading={loading}
+        filteredBatches={filteredBatches}
+        getSpeciesLabel={getSpeciesLabel}
+        getSupplierDisplay={getSupplierDisplay}
+        getBatchFinancials={computeBatchFinancials}
+        formatDate={formatDate}
+        formatNumber={formatNumber}
+        formatCurrency={formatCurrency}
+        onAddBatch={openAddBatchModal}
+        onOpenEvent={openEventModal}
+        onViewHistory={(b) => setHistoryBatch(b)}
+        onEditBatch={openEditBatchModal}
+        onDeleteBatch={(b) => setDeleteTargetBatch(b)}
+      />
 
       {/* Modal 1: Add / Edit Livestock Batch */}
-      {isBatchModalOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-2xl w-full max-w-xl max-h-[92dvh] overflow-y-auto shadow-2xl border border-stone-200">
-            <div className="sticky top-0 bg-white z-10 flex items-center justify-between px-5 py-4 border-b border-stone-200">
-              <h2 className="text-lg font-bold text-stone-800">
-                {editingBatch
-                  ? t.editLivestockBatch || 'Edit Livestock Batch'
-                  : t.addLivestockBatch || 'Add Livestock Batch'}
-              </h2>
-              <button
-                onClick={() => setIsBatchModalOpen(false)}
-                className="p-1.5 text-stone-400 hover:text-stone-600 hover:bg-stone-100 rounded-lg"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <form onSubmit={(e) => handleSaveBatch(e, 'SAVE_ONLY')} className="p-5 space-y-4">
-              {batchError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-xl flex items-center gap-2">
-                  <AlertCircle size={16} className="shrink-0" />
-                  <span>{batchError}</span>
-                </div>
-              )}
-
-              {/* Species Selector */}
-              <div>
-                <label className="block text-xs font-semibold text-stone-600 mb-2">
-                  {t.species || 'Animal / Bird Type'} *
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {SPECIES_LIST.map((sp) => {
-                    const selected = batchForm.species === sp.id;
-                    return (
-                      <button
-                        type="button"
-                        key={sp.id}
-                        onClick={() => {
-                          setBatchForm((prev) => {
-                            const nextNum = batches.filter((b) => (b.species || 'OTHER') === sp.id).length + 1;
-                            const isDefaultName =
-                              !editingBatch &&
-                              (!prev.batchName ||
-                                SPECIES_LIST.some(
-                                  (m) =>
-                                    prev.batchName.startsWith(m.defaultBatchNe) ||
-                                    prev.batchName.startsWith(m.defaultBatchEn)
-                                ));
-                            return {
-                              ...prev,
-                              species: sp.id,
-                              batchName: isDefaultName
-                                ? `${language === 'ne' ? sp.defaultBatchNe : sp.defaultBatchEn} #${nextNum}`
-                                : prev.batchName,
-                            };
-                          });
-                        }}
-                        className={`px-2.5 py-2 rounded-xl border text-xs font-semibold text-left transition-colors ${
-                          selected
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-                        }`}
-                      >
-                        {language === 'ne' ? sp.labelNe : sp.labelEn}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {t.batchName || 'Batch / Group Name'} *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={batchForm.batchName}
-                    onChange={(e) => setBatchForm({ ...batchForm, batchName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-                    placeholder={language === 'ne' ? 'जस्तै: ब्रोइलर चल्ला लट #१' : 'e.g., Broiler Batch #1'}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {t.date || 'Date (B.S.)'} *
-                  </label>
-                  <NepaliDatePicker
-                    value={batchForm.startDateBS}
-                    onChange={(d) => setBatchForm({ ...batchForm, startDateBS: d })}
-                  />
-                </div>
-              </div>
-
-              {/* Supplier selection */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {t.purchasedFromSupplier || 'Purchased From (Supplier)'}
-                  </label>
-                  <select
-                    value={batchForm.supplierId}
-                    onChange={(e) => {
-                      const sup = suppliers.find((s) => s.id === e.target.value);
-                      setBatchForm({
-                        ...batchForm,
-                        supplierId: e.target.value,
-                        supplierName: sup ? sup.name : batchForm.supplierName,
-                      });
-                    }}
-                    className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  >
-                    <option value="">
-                      {language === 'ne' ? '-- आपूर्तिकर्ता छान्नुहोस् (वा तल लेख्नुहोस्) --' : '-- Select Supplier (or type below) --'}
-                    </option>
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {language === 'ne' ? 'सप्लायर / ह्याचरीको नाम (ऐच्छिक)' : 'Supplier / Hatchery Name (Optional)'}
-                  </label>
-                  <input
-                    type="text"
-                    value={batchForm.supplierName}
-                    onChange={(e) => setBatchForm({ ...batchForm, supplierName: e.target.value })}
-                    placeholder={language === 'ne' ? 'जस्तै: श्रीकृष्ण ह्याचरी' : 'e.g., Kathmandu Hatchery'}
-                    className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  />
-                </div>
-              </div>
-
-              {/* Counts & Cost */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {t.initialQuantity || 'Purchased Qty'} *
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    required
-                    value={batchForm.initialCount}
-                    onChange={(e) => handleBatchNumberChange('initialCount', e.target.value)}
-                    placeholder="500"
-                    className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {t.unitCost || 'Cost per Unit (Rs.)'}
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={batchForm.unitPrice}
-                    onChange={(e) => handleBatchNumberChange('unitPrice', e.target.value)}
-                    placeholder="65"
-                    className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {t.totalCost || 'Total Purchase Cost (Rs.)'}
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={batchForm.purchaseTotalCost}
-                    onChange={(e) => handleBatchNumberChange('purchaseTotalCost', e.target.value)}
-                    placeholder="32500"
-                    className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  />
-                </div>
-              </div>
-
-              {!editingBatch && Number(batchForm.purchaseTotalCost) > 0 && (
-                <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl space-y-3">
-                  <div>
-                    <div className="text-xs font-bold text-stone-700 mb-1.5">
-                      {language === 'ne'
-                        ? 'भुक्तानी माध्यम (यदि Transaction मा थप्ने हो भने):'
-                        : 'Payment Account (if clicking "Save & Add to Transaction"):'}
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(['CASH', 'BANK', 'WALLET'] as const).map((pm) => (
-                        <button
-                          type="button"
-                          key={pm}
-                          onClick={() => setBatchForm({ ...batchForm, paymentMethod: pm })}
-                          className={`py-1.5 px-2 rounded-lg text-xs font-semibold border transition-colors ${
-                            batchForm.paymentMethod === pm
-                              ? 'bg-emerald-600 text-white border-emerald-600'
-                              : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100'
-                          }`}
-                        >
-                          {pm === 'CASH' ? t.cash || 'Cash' : pm === 'BANK' ? t.bank || 'Bank' : t.wallet || 'Wallet'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {batchForm.supplierId && (
-                    <label className="flex items-start gap-2.5 pt-2 border-t border-stone-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={batchForm.addCreditDueToSupplier}
-                        onChange={(e) => setBatchForm({ ...batchForm, addCreditDueToSupplier: e.target.checked })}
-                        className="mt-0.5 rounded border-stone-400 text-amber-600 focus:ring-amber-500"
-                      />
-                      <span className="text-xs text-stone-700 leading-relaxed">
-                        <strong className="text-amber-800">
-                          {language === 'ne'
-                            ? 'उधारो हो (भुक्तानी बाँकी)? '
-                            : 'Bought on Credit (Unpaid)? '}
-                        </strong>
-                        {language === 'ne'
-                          ? 'आपूर्तिकर्ताको "तिर्न बाँकी" खातामा मात्र जोड्नुहोस् र तल "सेभ मात्र गर्नुहोस्" थिच्नुहोस् (Transaction मा नराख्ने, नगद/बैंक ब्यालेन्स बिग्रँदैन)। पछि पैसा तिर्दा मात्र Transaction मा देखिनेछ।'
-                          : 'Add to Supplier Payable (Khata) only and click "Save Only" below (keeps Transactions & Cash/Bank balance clean until paid).'}
-                      </span>
-                    </label>
-                  )}
-                </div>
-              )}
-
-              {editingBatch && (
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {t.status || 'Status'}
-                  </label>
-                  <select
-                    value={batchForm.status}
-                    onChange={(e) => setBatchForm({ ...batchForm, status: e.target.value as 'ACTIVE' | 'COMPLETED' })}
-                    className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-sm bg-white"
-                  >
-                    <option value="ACTIVE">{t.active || 'Active'}</option>
-                    <option value="COMPLETED">{t.completed || 'Completed'}</option>
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                  {t.notes || 'Notes'}
-                </label>
-                <textarea
-                  rows={2}
-                  value={batchForm.notes}
-                  onChange={(e) => setBatchForm({ ...batchForm, notes: e.target.value })}
-                  className="w-full px-3.5 py-2 border border-stone-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  placeholder={language === 'ne' ? 'जाति, उमेर वा अन्य विवरण...' : 'Breed, age or other details...'}
-                />
-              </div>
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-3 border-t border-stone-100">
-                <button
-                  type="button"
-                  onClick={() => setIsBatchModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl border border-stone-200 text-stone-600 font-semibold text-sm hover:bg-stone-50"
-                >
-                  {t.cancel || 'Cancel'}
-                </button>
-                {editingBatch ? (
-                  <button
-                    type="submit"
-                    disabled={isSavingBatch}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm disabled:opacity-50"
-                  >
-                    {isSavingBatch ? t.saving || 'Saving...' : t.save || 'Save'}
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="submit"
-                      disabled={isSavingBatch}
-                      className="px-4 py-2.5 rounded-xl border border-emerald-600 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 font-semibold text-sm disabled:opacity-50"
-                    >
-                      {isSavingBatch
-                        ? t.saving || 'Saving...'
-                        : language === 'ne'
-                        ? 'सेभ मात्र गर्नुहोस्'
-                        : 'Save Only'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isSavingBatch || Number(batchForm.purchaseTotalCost) <= 0}
-                      onClick={() => handleSaveBatch(null, 'SAVE_AND_TX')}
-                      title={
-                        Number(batchForm.purchaseTotalCost) <= 0
-                          ? language === 'ne'
-                            ? 'पहिले जम्मा खरिद रकम लेख्नुहोस्'
-                            : 'Enter Total Purchase Cost first'
-                          : ''
-                      }
-                      className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm disabled:opacity-50"
-                    >
-                      {isSavingBatch
-                        ? t.saving || 'Saving...'
-                        : language === 'ne'
-                        ? 'सेभ र Transaction मा थप्नुहोस्'
-                        : 'Save & Add to Transaction'}
-                    </button>
-                  </>
-                )}
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <LivestockBatchModal
+        isOpen={isBatchModalOpen}
+        onClose={() => setIsBatchModalOpen(false)}
+        editingBatch={editingBatch}
+        batchForm={batchForm}
+        setBatchForm={setBatchForm}
+        batchError={batchError}
+        isSavingBatch={isSavingBatch}
+        speciesList={SPECIES_LIST}
+        batches={batches}
+        suppliers={suppliers}
+        onNumberChange={handleBatchNumberChange}
+        onSave={handleSaveBatch}
+        language={language}
+        t={t}
+      />
 
       {/* Modal 2: Quick Event (MORTALITY / ADDITION / SALE) */}
-      {eventTargetBatch && (
-        <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-2xl w-full max-w-md max-h-[92dvh] overflow-y-auto shadow-2xl border border-stone-200">
-            <div className="sticky top-0 bg-white z-10 flex items-center justify-between px-5 py-4 border-b border-stone-200">
-              <div>
-                <h2 className="text-lg font-bold text-stone-800">
-                  {eventType === 'MORTALITY'
-                    ? t.recordMortality || 'Record Death'
-                    : eventType === 'SALE'
-                    ? t.recordSale || 'Record Sale'
-                    : t.recordAddition || 'Add Stock'}
-                </h2>
-                <p className="text-xs text-stone-500 mt-0.5">
-                  {eventTargetBatch.batchName} · {t.currentAlive || 'Alive'}:{' '}
-                  <strong className="text-emerald-700 tabular-nums">{getAliveCount(eventTargetBatch)}</strong>
-                </p>
-              </div>
-              <button
-                onClick={() => setEventTargetBatch(null)}
-                className="p-1.5 text-stone-400 hover:text-stone-600 hover:bg-stone-100 rounded-lg"
-              >
-                <X size={20} />
-              </button>
-            </div>
+      <LivestockEventModal
+        eventTargetBatch={eventTargetBatch}
+        eventType={eventType}
+        eventForm={eventForm}
+        setEventForm={setEventForm}
+        eventError={eventError}
+        isSavingEvent={isSavingEvent}
+        buyers={buyers}
+        suppliers={suppliers}
+        accounts={accounts}
+        mortalityQuickReasons={mortalityQuickReasons}
+        onQuickAddBuyer={handleQuickAddBuyer}
+        onQuickAddAccount={handleQuickAddAccount}
+        onClose={() => setEventTargetBatch(null)}
+        onSave={handleSaveEvent}
+        language={language}
+        t={t}
+      />
 
-            <form onSubmit={(e) => handleSaveEvent(e, 'SAVE_ONLY')} className="p-5 space-y-4">
-              {eventError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-xl flex items-center gap-2">
-                  <AlertCircle size={16} className="shrink-0" />
-                  <span>{eventError}</span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {language === 'ne' ? 'संख्या' : 'Quantity'} *
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max={eventType === 'ADDITION' ? undefined : getAliveCount(eventTargetBatch)}
-                    required
-                    autoFocus
-                    value={eventForm.quantity}
-                    onChange={(e) => setEventForm({ ...eventForm, quantity: e.target.value })}
-                    placeholder="1"
-                    className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-sm font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {t.date || 'Date (B.S.)'} *
-                  </label>
-                  <NepaliDatePicker
-                    value={eventForm.dateBS}
-                    onChange={(d) => setEventForm({ ...eventForm, dateBS: d })}
-                  />
-                </div>
-              </div>
-
-              {eventType === 'MORTALITY' && (
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                    {t.causeNotes || 'Cause / Notes'}
-                  </label>
-                  <div className="flex flex-wrap gap-1.5 mb-2">
-                    {mortalityQuickReasons.map((reason) => (
-                      <button
-                        type="button"
-                        key={reason}
-                        onClick={() => setEventForm({ ...eventForm, notes: reason })}
-                        className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
-                          eventForm.notes === reason
-                            ? 'bg-rose-600 text-white border-rose-600'
-                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-                        }`}
-                      >
-                        {reason}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="text"
-                    value={eventForm.notes}
-                    onChange={(e) => setEventForm({ ...eventForm, notes: e.target.value })}
-                    placeholder={language === 'ne' ? 'मृत्युको कारण लेख्नुहोस्...' : 'Enter cause or remarks...'}
-                    className="w-full px-3.5 py-2 border border-stone-200 rounded-xl text-sm"
-                  />
-                </div>
-              )}
-
-              {(eventType === 'SALE' || eventType === 'ADDITION') && (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                        {eventType === 'SALE'
-                          ? language === 'ne'
-                            ? 'क्रेता / ग्राहक'
-                            : 'Buyer / Customer'
-                          : t.purchasedFromSupplier || 'Supplier'}
-                      </label>
-                      <select
-                        value={eventForm.partyId}
-                        onChange={(e) => {
-                          const list = eventType === 'SALE' ? buyers : suppliers;
-                          const found = list.find((p) => p.id === e.target.value);
-                          setEventForm({
-                            ...eventForm,
-                            partyId: e.target.value,
-                            partyName: found ? found.name : eventForm.partyName,
-                          });
-                        }}
-                        className="w-full px-3 py-2.5 border border-stone-200 rounded-xl text-sm bg-white"
-                      >
-                        <option value="">{language === 'ne' ? '-- छान्नुहोस् (ऐच्छिक) --' : '-- Optional --'}</option>
-                        {(eventType === 'SALE' ? buyers : suppliers).map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                        {eventType === 'SALE'
-                          ? language === 'ne'
-                            ? 'जम्मा बिक्री रकम (रु.)'
-                            : 'Total Sale Amount (Rs.)'
-                          : language === 'ne'
-                          ? 'जम्मा खर्च रकम (रु.)'
-                          : 'Purchase Cost (Rs.)'}
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={eventForm.amount}
-                        onChange={(e) => setEventForm({ ...eventForm, amount: e.target.value })}
-                        placeholder="0"
-                        className="w-full px-3.5 py-2.5 border border-stone-200 rounded-xl text-sm tabular-nums"
-                      />
-                    </div>
-                  </div>
-
-                  {Number(eventForm.amount) > 0 && (
-                    <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl space-y-2.5">
-                      <div>
-                        <div className="text-xs font-bold text-stone-700 mb-1.5">
-                          {language === 'ne'
-                            ? 'भुक्तानी माध्यम (यदि Transaction मा थप्ने हो भने):'
-                            : 'Payment Account (if clicking "Save & Add to Transaction"):'}
-                        </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {(['CASH', 'BANK', 'WALLET'] as const).map((pm) => (
-                            <button
-                              type="button"
-                              key={pm}
-                              onClick={() => setEventForm({ ...eventForm, paymentMethod: pm })}
-                              className={`py-1.5 px-2 rounded-lg text-xs font-semibold border ${
-                                eventForm.paymentMethod === pm
-                                  ? 'bg-emerald-600 text-white border-emerald-600'
-                                  : 'bg-white text-stone-600 border-stone-200'
-                              }`}
-                            >
-                              {pm === 'CASH'
-                                ? t.cash || 'Cash'
-                                : pm === 'BANK'
-                                ? t.bank || 'Bank'
-                                : t.wallet || 'Wallet'}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {eventForm.partyId && (
-                        <label className="flex items-start gap-2 pt-2 border-t border-stone-200 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={eventForm.addCreditDueToParty}
-                            onChange={(e) =>
-                              setEventForm({ ...eventForm, addCreditDueToParty: e.target.checked })
-                            }
-                            className="mt-0.5 rounded border-stone-400 text-amber-600 focus:ring-amber-500"
-                          />
-                          <span className="text-xs text-stone-700">
-                            {language === 'ne'
-                              ? 'उधारो हो भने "सेभ मात्र गर्नुहोस्" थिच्दा पार्टीको खातामा मात्र जोड्नुहोस् (Transaction नबनाई)'
-                              : 'If unpaid/credit, add to Party Khata only when clicking "Save Only" (no Transaction created)'}
-                          </span>
-                        </label>
-                      )}
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1.5">
-                      {t.notes || 'Notes'}
-                    </label>
-                    <input
-                      type="text"
-                      value={eventForm.notes}
-                      onChange={(e) => setEventForm({ ...eventForm, notes: e.target.value })}
-                      placeholder={language === 'ne' ? 'तौल वा थप विवरण...' : 'Weight or additional notes...'}
-                      className="w-full px-3.5 py-2 border border-stone-200 rounded-xl text-sm"
-                    />
-                  </div>
-                </>
-              )}
-
-              <div className="flex flex-wrap justify-end gap-2.5 pt-2 border-t border-stone-100">
-                <button
-                  type="button"
-                  onClick={() => setEventTargetBatch(null)}
-                  className="px-4 py-2.5 rounded-xl border border-stone-200 text-stone-600 font-semibold text-sm hover:bg-stone-50"
-                >
-                  {t.cancel || 'Cancel'}
-                </button>
-                {eventType === 'MORTALITY' ? (
-                  <button
-                    type="submit"
-                    disabled={isSavingEvent}
-                    className="px-5 py-2.5 rounded-xl text-white font-semibold text-sm disabled:opacity-50 bg-rose-600 hover:bg-rose-700"
-                  >
-                    {isSavingEvent ? t.saving || 'Saving...' : t.save || 'Save'}
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="submit"
-                      disabled={isSavingEvent}
-                      className="px-4 py-2.5 rounded-xl border border-emerald-600 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 font-semibold text-sm disabled:opacity-50"
-                    >
-                      {isSavingEvent
-                        ? t.saving || 'Saving...'
-                        : language === 'ne'
-                        ? 'सेभ मात्र गर्नुहोस्'
-                        : 'Save Only'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isSavingEvent || Number(eventForm.amount) <= 0}
-                      onClick={() => handleSaveEvent(null, 'SAVE_AND_TX')}
-                      className={`px-4 py-2.5 rounded-xl text-white font-semibold text-sm disabled:opacity-50 ${
-                        eventType === 'SALE'
-                          ? 'bg-indigo-600 hover:bg-indigo-700'
-                          : 'bg-sky-600 hover:bg-sky-700'
-                      }`}
-                    >
-                      {isSavingEvent
-                        ? t.saving || 'Saving...'
-                        : language === 'ne'
-                        ? 'सेभ र Transaction मा थप्नुहोस्'
-                        : 'Save & Add to Transaction'}
-                    </button>
-                  </>
-                )}
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal 3: Batch History & Financial Ledger */}
-      {activeHistoryBatch && (
-        <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-2xl w-full max-w-3xl max-h-[92dvh] overflow-y-auto shadow-2xl border border-stone-200">
-            <div className="sticky top-0 bg-white z-10 flex items-center justify-between px-5 py-4 border-b border-stone-200">
-              <div>
-                <h2 className="text-lg font-bold text-stone-800">{activeHistoryBatch.batchName}</h2>
-                <p className="text-xs text-stone-500 mt-0.5">
-                  {getSpeciesLabel(activeHistoryBatch.species)} · {t.purchasedFromSupplier || 'Supplier'}:{' '}
-                  {getSupplierDisplay(activeHistoryBatch)} · {formatDate(activeHistoryBatch.startDateBS)}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => handleToggleStatus(activeHistoryBatch)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
-                    activeHistoryBatch.status === 'ACTIVE'
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                      : 'bg-stone-100 text-stone-700 border-stone-200 hover:bg-stone-200'
-                  }`}
-                >
-                  {activeHistoryBatch.status === 'ACTIVE'
-                    ? language === 'ne'
-                      ? 'सम्पन्न चिन्ह लगाउनुहोस्'
-                      : 'Mark Completed'
-                    : language === 'ne'
-                    ? 'पुन: सक्रिय गर्नुहोस्'
-                    : 'Reopen Batch'}
-                </button>
-                <button
-                  onClick={() => setHistoryBatch(null)}
-                  className="p-1.5 text-stone-400 hover:text-stone-600 hover:bg-stone-100 rounded-lg"
-                >
-                  <X size={20} />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-5 space-y-5">
-              {/* Count Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200">
-                  <div className="text-xs text-stone-500">{t.initialQuantity || 'Purchased'}</div>
-                  <div className="text-lg font-bold text-stone-800 tabular-nums">
-                    {(Number(activeHistoryBatch.initialCount) || 0).toLocaleString()}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200">
-                  <div className="text-xs text-sky-700">{t.addedQuantity || 'Added'}</div>
-                  <div className="text-lg font-bold text-sky-700 tabular-nums">
-                    +{(Number(activeHistoryBatch.addedCount) || 0).toLocaleString()}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
-                  <div className="text-xs text-rose-700">
-                    {t.mortalityDead || 'Dead'} ({getMortalityPercent(activeHistoryBatch)}%)
-                  </div>
-                  <div className="text-lg font-bold text-rose-600 tabular-nums">
-                    -{(Number(activeHistoryBatch.deadCount) || 0).toLocaleString()}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
-                  <div className="text-xs text-indigo-700">{t.soldQuantity || 'Sold'}</div>
-                  <div className="text-lg font-bold text-indigo-700 tabular-nums">
-                    -{(Number(activeHistoryBatch.soldCount) || 0).toLocaleString()}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 col-span-2 sm:col-span-1">
-                  <div className="text-xs text-emerald-700 font-semibold">{t.currentAlive || 'Alive'}</div>
-                  <div className="text-xl font-extrabold text-emerald-700 tabular-nums">
-                    {getAliveCount(activeHistoryBatch).toLocaleString()}
-                  </div>
-                </div>
-              </div>
-
-              {/* Financial Strip */}
-              {(() => {
-                const fin = getBatchFinancials(activeHistoryBatch);
-                return (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="p-3.5 rounded-xl border border-stone-200 flex items-center justify-between">
-                      <div>
-                        <div className="text-xs text-stone-500">{t.totalExpense || 'Total Expense'}</div>
-                        <div className="text-base font-bold text-rose-600 tabular-nums">
-                          Rs. {fin.totalExpense.toLocaleString()}
-                        </div>
-                      </div>
-                      <ArrowDownRight size={18} className="text-rose-500" />
-                    </div>
-                    <div className="p-3.5 rounded-xl border border-stone-200 flex items-center justify-between">
-                      <div>
-                        <div className="text-xs text-stone-500">{t.totalIncome || 'Total Income'}</div>
-                        <div className="text-base font-bold text-emerald-700 tabular-nums">
-                          Rs. {fin.totalIncome.toLocaleString()}
-                        </div>
-                      </div>
-                      <ArrowUpRight size={18} className="text-emerald-600" />
-                    </div>
-                    <div className="p-3.5 rounded-xl border border-stone-200 flex items-center justify-between">
-                      <div>
-                        <div className="text-xs text-stone-500">{t.batchProfitLoss || 'Net Profit / Loss'}</div>
-                        <div
-                          className={`text-base font-extrabold tabular-nums ${
-                            fin.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
-                          }`}
-                        >
-                          Rs. {fin.netProfit.toLocaleString()}
-                        </div>
-                      </div>
-                      <TrendingUp size={18} className={fin.netProfit >= 0 ? 'text-emerald-600' : 'text-rose-500'} />
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Event Log Table */}
-              <div>
-                <h3 className="text-sm font-bold text-stone-800 mb-2">
-                  {language === 'ne' ? 'संख्या परिवर्तन इतिहास (मृत्यु / थप / बिक्री)' : 'Stock Event History'}
-                </h3>
-                {activeHistoryLogs.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-stone-500 border border-stone-200 rounded-xl">
-                    {language === 'ne' ? 'अहिलेसम्म कुनै विवरण दर्ता छैन।' : 'No stock events logged yet.'}
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto border border-stone-200 rounded-xl">
-                    <table className="w-full text-left border-collapse [&_th]:border [&_th]:border-stone-200 [&_td]:border [&_td]:border-stone-200 text-xs sm:text-sm">
-                      <thead className="bg-stone-50 text-stone-600 text-xs">
-                        <tr>
-                          <th className="py-2 px-3 w-px whitespace-nowrap">{t.date || 'Date'}</th>
-                          <th className="py-2 px-3">{language === 'ne' ? 'प्रकार' : 'Event'}</th>
-                          <th className="py-2 px-3 text-right">{language === 'ne' ? 'संख्या' : 'Qty'}</th>
-                          <th className="py-2 px-3 text-right">{language === 'ne' ? 'रकम' : 'Amount'}</th>
-                          <th className="py-2 px-3">{t.notes || 'Notes'}</th>
-                          <th className="py-2 px-3 text-center">{language === 'ne' ? 'हटाउनुहोस्' : 'Revert'}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {activeHistoryLogs.map((l) => (
-                          <tr key={l.id}>
-                            <td className="py-2 px-3 w-px whitespace-nowrap tabular-nums text-stone-600">{formatDate(l.dateBS)}</td>
-                            <td className="py-2 px-3 font-semibold">
-                              {l.eventType === 'INITIAL'
-                                ? language === 'ne'
-                                  ? 'प्रारम्भिक खरिद'
-                                  : 'Initial'
-                                : l.eventType === 'MORTALITY'
-                                ? language === 'ne'
-                                  ? 'मृत्यु'
-                                  : 'Death'
-                                : l.eventType === 'ADDITION'
-                                ? language === 'ne'
-                                  ? 'थप'
-                                  : 'Added'
-                                : language === 'ne'
-                                ? 'बिक्री'
-                                : 'Sold'}
-                            </td>
-                            <td className="py-2 px-3 text-right font-bold tabular-nums">
-                              {l.eventType === 'MORTALITY' || l.eventType === 'SALE' ? `-${l.quantity}` : `+${l.quantity}`}
-                            </td>
-                            <td className="py-2 px-3 text-right tabular-nums">
-                              {l.amount ? formatCurrency(l.amount) : '-'}
-                            </td>
-                            <td className="py-2 px-3 text-stone-600">
-                              {l.partyName ? `${l.partyName}${l.notes ? ' · ' : ''}` : ''}
-                              {l.notes || (!l.partyName ? '-' : '')}
-                            </td>
-                            <td className="py-2 px-3 text-center">
-                              {l.eventType !== 'INITIAL' && (
-                                <button
-                                  onClick={() => handleRevertLog(l)}
-                                  disabled={revertingLogId === l.id}
-                                  title={language === 'ne' ? 'रेकर्ड उल्टाउनुहोस् / हटाउनुहोस्' : 'Revert & delete entry'}
-                                  className="p-1 text-stone-400 hover:text-rose-600 rounded"
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal 4: Delete Batch Confirmation */}
-      {deleteTargetBatch && (
-        <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-sm p-6 shadow-2xl border border-stone-200 space-y-4">
-            <h3 className="text-lg font-bold text-stone-800">
-              {language === 'ne' ? 'ब्याच मेटाउने?' : 'Delete Batch?'}
-            </h3>
-            <p className="text-sm text-stone-600">
-              {language === 'ne'
-                ? `के तपाईं "${deleteTargetBatch.batchName}" ब्याच र यसका मृत्यु/बिक्री रेकर्डहरू स्थायी रूपमा मेटाउन चाहनुहुन्छ?`
-                : `Are you sure you want to permanently delete "${deleteTargetBatch.batchName}" and its stock event logs?`}
-            </p>
-            <div className="flex justify-end gap-3 pt-2">
-              <button
-                onClick={() => setDeleteTargetBatch(null)}
-                className="px-4 py-2 rounded-xl border border-stone-200 text-stone-600 font-semibold text-sm"
-              >
-                {t.cancel || 'Cancel'}
-              </button>
-              <button
-                onClick={handleConfirmDeleteBatch}
-                disabled={isDeletingBatch}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm disabled:opacity-50"
-              >
-                {t.delete || 'Delete'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modals 3 & 4: Batch History Ledger & Delete Confirmation */}
+      <LivestockHistoryModal
+        activeHistoryBatch={activeHistoryBatch}
+        activeHistoryLogs={activeHistoryLogs}
+        parties={parties}
+        buyers={buyers}
+        suppliers={suppliers}
+        accounts={accounts}
+        mortalityQuickReasons={mortalityQuickReasons}
+        revertingLogId={revertingLogId}
+        onCloseHistory={() => setHistoryBatch(null)}
+        onToggleStatus={handleToggleStatus}
+        onRevertLog={handleRevertLog}
+        onSaveEditLog={handleSaveEditLog}
+        deleteTargetBatch={deleteTargetBatch}
+        setDeleteTargetBatch={setDeleteTargetBatch}
+        isDeletingBatch={isDeletingBatch}
+        onConfirmDeleteBatch={handleConfirmDeleteBatch}
+        getSpeciesLabel={getSpeciesLabel}
+        getSupplierDisplay={getSupplierDisplay}
+        getBatchFinancials={computeBatchFinancials}
+        formatDate={formatDate}
+        formatCurrency={formatCurrency}
+        language={language}
+        t={t}
+      />
     </div>
   );
 }

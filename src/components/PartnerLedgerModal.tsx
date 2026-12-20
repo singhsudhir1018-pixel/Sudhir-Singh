@@ -136,10 +136,9 @@ export default function PartnerLedgerModal({ partner, accounts: initialAccounts,
             where('type', '==', 'CAPITAL_INFLOW')
           );
           const txSnap = await getDocs(txQ);
-          const match = txSnap.docs.find((d) => {
-            const data = d.data();
-            return Math.abs((data.amount || 0) - oldAmount) < 0.01;
-          });
+          const match =
+            txSnap.docs.find((d) => d.data().contributionId === editingContrib.id) ||
+            txSnap.docs.find((d) => Math.abs((Number(d.data().amount) || 0) - oldAmount) < 0.01);
           if (match) {
             linkedTxId = match.id;
           }
@@ -176,7 +175,7 @@ export default function PartnerLedgerModal({ partner, accounts: initialAccounts,
 
         // --- WRITES ---
         // 1. Update Partner total capital
-        const currentCapital = partnerDoc.data().investmentAmount || 0;
+        const currentCapital = Number(partnerDoc.data().investmentAmount) || 0;
         const diff = newAmount - oldAmount;
         tx.update(partnerRef, {
           investmentAmount: Math.max(0, currentCapital + diff),
@@ -185,7 +184,7 @@ export default function PartnerLedgerModal({ partner, accounts: initialAccounts,
         // 2. Adjust Bank Accounts
         if (oldAccountId === newAccountId) {
           if (oldAccDoc && oldAccDoc.exists()) {
-            const currentBal = oldAccDoc.data().currentBalance || 0;
+            const currentBal = Number(oldAccDoc.data().currentBalance) || 0;
             tx.update(oldAccDoc.ref, {
               currentBalance: currentBal + diff,
             });
@@ -193,13 +192,13 @@ export default function PartnerLedgerModal({ partner, accounts: initialAccounts,
         } else {
           // Changed destination account
           if (oldAccDoc && oldAccDoc.exists()) {
-            const oldBal = oldAccDoc.data().currentBalance || 0;
+            const oldBal = Number(oldAccDoc.data().currentBalance) || 0;
             tx.update(oldAccDoc.ref, {
               currentBalance: oldBal - oldAmount,
             });
           }
           if (newAccDoc && newAccDoc.exists()) {
-            const newBal = newAccDoc.data().currentBalance || 0;
+            const newBal = Number(newAccDoc.data().currentBalance) || 0;
             tx.update(newAccDoc.ref, {
               currentBalance: newBal + newAmount,
             });
@@ -260,10 +259,9 @@ export default function PartnerLedgerModal({ partner, accounts: initialAccounts,
             where('type', '==', 'CAPITAL_INFLOW')
           );
           const txSnap = await getDocs(txQ);
-          const match = txSnap.docs.find((d) => {
-            const data = d.data();
-            return Math.abs((data.amount || 0) - oldAmount) < 0.01;
-          });
+          const match =
+            txSnap.docs.find((d) => d.data().contributionId === deletingContrib.id) ||
+            txSnap.docs.find((d) => Math.abs((Number(d.data().amount) || 0) - oldAmount) < 0.01);
           if (match) {
             linkedTxId = match.id;
           }
@@ -293,14 +291,14 @@ export default function PartnerLedgerModal({ partner, accounts: initialAccounts,
 
         // --- WRITES ---
         // 1. Deduct capital from partner
-        const currentCapital = partnerDoc.data().investmentAmount || 0;
+        const currentCapital = Number(partnerDoc.data().investmentAmount) || 0;
         tx.update(partnerRef, {
           investmentAmount: Math.max(0, currentCapital - oldAmount),
         });
 
         // 2. Revert bank account balance
         if (accDoc && accDoc.exists()) {
-          const curBal = accDoc.data().currentBalance || 0;
+          const curBal = Number(accDoc.data().currentBalance) || 0;
           tx.update(accDoc.ref, {
             currentBalance: curBal - oldAmount,
           });

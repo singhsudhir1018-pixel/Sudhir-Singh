@@ -9,6 +9,7 @@ export interface FinancialSummaryData {
   toPay: number;
   totalCashBankBalance: number;
   totalInvestment: number;
+  totalIncome: number;
   totalExpense: number;
   accountLiquidity: number;
   totalCash: number;
@@ -177,14 +178,17 @@ export function useFinancialSummary(overrideFarmId?: string): FinancialSummaryDa
   const bankAccounts = activeAccounts.filter((a) => a.type === 'BANK');
   const walletAccounts = activeAccounts.filter((a) => a.type === 'WALLET');
 
-  // Real-time Total Investment and Paid Total Expense (exclude unpaid CREDIT expenses from cash/bank deduction)
+  // Real-time Total Investment, Paid Income, and Paid Total Expense (exclude unpaid CREDIT transactions from cash/bank)
   const totalInvestment = partners.reduce((sum, p) => sum + (Number(p.investmentAmount) || 0), 0);
+  const totalIncome = transactions
+    .filter((t) => t.type === 'INCOME' && t.paymentMethod !== 'CREDIT')
+    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
   const totalExpense = transactions
     .filter((t) => t.type === 'EXPENSE' && t.paymentMethod !== 'CREDIT')
     .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
-  // Cash & Bank balance: Total Investment - Paid Total Expense
-  const totalCashBankBalance = totalInvestment - totalExpense;
+  // Cash & Bank balance: Total Investment + Paid Income - Paid Total Expense
+  const totalCashBankBalance = totalInvestment + totalIncome - totalExpense;
 
   // Tracked balances in Bank and Wallet accounts
   const totalBank = bankAccounts.reduce((sum, a) => sum + Math.max(0, Number(a.currentBalance) || 0), 0);
@@ -229,6 +233,7 @@ export function useFinancialSummary(overrideFarmId?: string): FinancialSummaryDa
     toPay,
     totalCashBankBalance,
     totalInvestment,
+    totalIncome,
     totalExpense,
     accountLiquidity,
     totalCash,

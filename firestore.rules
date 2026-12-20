@@ -1,9 +1,58 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      // परीक्षणको लागि: लगइन भएका सबै प्रयोगकर्तालाई Read/Write अनुमति दिने
-      allow read, write: if request.auth != null;
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSameFarm(farmId) {
+      return signedIn()
+        && farmId is string
+        && currentUserData().farmId == farmId
+        && currentUserData().status != 'INACTIVE';
+    }
+
+    function hasRole(roles) {
+      return signedIn() && currentUserData().role in roles;
+    }
+
+    match /farms/{farmId} {
+      allow read: if isSameFarm(farmId) || resource.data.ownerUid == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if resource.data.ownerUid == request.auth.uid || (isSameFarm(farmId) && hasRole(['ADMIN']));
+      allow delete: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || (resource.data.farmId != null && isSameFarm(resource.data.farmId) && hasRole(['ADMIN'])));
+      allow create: if signedIn() && request.auth.uid == uid;
+      allow update: if signedIn() && (request.auth.uid == uid || (resource.data.farmId != null && isSameFarm(resource.data.farmId) && hasRole(['ADMIN'])));
+      allow delete: if false;
+    }
+
+    match /{col}/{docId} {
+      allow read: if !(col in ['farms', 'users'])
+        && resource.data.farmId != null
+        && isSameFarm(resource.data.farmId);
+
+      allow create: if !(col in ['farms', 'users'])
+        && request.resource.data.farmId != null
+        && isSameFarm(request.resource.data.farmId)
+        && hasRole(['ADMIN', 'MANAGER', 'ACCOUNTANT', 'STAFF']);
+
+      allow update: if !(col in ['farms', 'users'])
+        && resource.data.farmId != null
+        && isSameFarm(resource.data.farmId)
+        && hasRole(['ADMIN', 'MANAGER', 'ACCOUNTANT']);
+
+      allow delete: if !(col in ['farms', 'users'])
+        && resource.data.farmId != null
+        && isSameFarm(resource.data.farmId)
+        && hasRole(['ADMIN', 'MANAGER']);
     }
   }
 }

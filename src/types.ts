@@ -178,8 +178,11 @@ export interface LivestockLog {
   partyId?: string;
   partyName?: string;
   amount?: number;
+  receivedAmount?: number;
+  remainingAmount?: number;
   notes?: string;
   transactionId?: string;
+  creditTransactionId?: string;
   createdAt: number;
 }
 

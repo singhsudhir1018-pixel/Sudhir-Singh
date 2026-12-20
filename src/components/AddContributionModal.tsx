@@ -30,10 +30,14 @@ export default function AddContributionModal({ partner, accounts, isOpen, onClos
     e.preventDefault();
     if (!farmId || !amount || !accountId) return;
     
+    const numAmount = Number(amount);
+    if (!numAmount || numAmount <= 0 || isNaN(numAmount)) {
+      alert(language === 'ne' ? 'कृपया मान्य रकम प्रविष्ट गर्नुहोस्।' : 'Please enter a valid positive amount.');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      const numAmount = Number(amount);
-
       await runTransaction(db, async (transaction) => {
         // --- READS ---
         // 1. Get Partner
@@ -48,11 +52,11 @@ export default function AddContributionModal({ partner, accounts, isOpen, onClos
 
         // --- WRITES ---
         // 1. Update Partner Capital
-        const newInvestment = partnerDoc.data().investmentAmount + numAmount;
+        const newInvestment = (Number(partnerDoc.data().investmentAmount) || 0) + numAmount;
         transaction.update(partnerRef, { investmentAmount: newInvestment });
 
         // 2. Update Bank Account Balance
-        const newBalance = (accDoc.data().currentBalance || 0) + numAmount;
+        const newBalance = (Number(accDoc.data().currentBalance) || 0) + numAmount;
         transaction.update(accRef, { currentBalance: newBalance });
 
         // 3. Record Contribution History

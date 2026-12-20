@@ -10,12 +10,12 @@ import PartyKhataModal from '../components/PartyKhataModal';
 import SearchableCategorySelect from '../components/SearchableCategorySelect';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import NepaliDate from 'nepali-datetime';
-import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc, writeBatch } from 'firebase/firestore';
+import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc, runTransaction } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { compressImage } from '../lib/imageUtils';
 import { useFormatters } from '../hooks/useFormatters';
 import { 
-  Users, Briefcase, Plus, Search, Filter, Edit2, Trash2, BookOpen, 
+  Users, Briefcase, Plus, Search, Edit2, Trash2, BookOpen, 
   ArrowUpRight, ArrowDownRight, ArrowDownLeft, CheckCircle2, X, Save, TrendingUp, Upload, Loader2
 } from 'lucide-react';
 
@@ -23,7 +23,7 @@ export default function Parties() {
   const { language, farmId } = useAppStore();
   const t = translations[language];
   const { formatDate, formatCurrency } = useFormatters();
-  const [activeTab, setActiveTab] = useState<'PARTIES' | 'PARTNERS'>('PARTIES');
+  const [activeTab, setActiveTab] = useState<'BUYERS' | 'SUPPLIERS' | 'PARTNERS'>('BUYERS');
   const photoInputRef = React.useRef<HTMLInputElement>(null);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
@@ -32,7 +32,6 @@ export default function Parties() {
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterType, setFilterType] = useState<'ALL' | 'BUYER' | 'SUPPLIER'>('ALL');
   
   const [isPartyModalOpen, setIsPartyModalOpen] = useState(false);
   const [isPartnerModalOpen, setIsPartnerModalOpen] = useState(false);
@@ -83,15 +82,19 @@ export default function Parties() {
     return () => { unsubParties(); unsubPartners(); unsubAccounts(); };
   }, [farmId]);
 
-  const totalReceivables = parties.filter(p => p.type === 'BUYER').reduce((acc, curr) => acc + curr.pendingBalance, 0);
-  const totalPayables = parties.filter(p => p.type === 'SUPPLIER').reduce((acc, curr) => acc + curr.pendingBalance, 0);
-  const totalCapital = partners.reduce((acc, curr) => acc + curr.investmentAmount, 0);
+  const totalReceivables = parties.filter(p => p.type === 'BUYER').reduce((acc, curr) => acc + (Number(curr.pendingBalance) || 0), 0);
+  const totalPayables = parties.filter(p => p.type === 'SUPPLIER').reduce((acc, curr) => acc + (Number(curr.pendingBalance) || 0), 0);
+  const totalCapital = partners.reduce((acc, curr) => acc + (Number(curr.investmentAmount) || 0), 0);
+
+  const buyersCount = parties.filter(p => p.type === 'BUYER').length;
+  const suppliersCount = parties.filter(p => p.type === 'SUPPLIER').length;
 
   const filteredParties = parties.filter(p => 
-    (filterType === 'ALL' || p.type === filterType) &&
+    ((activeTab === 'BUYERS' && p.type === 'BUYER') ||
+     (activeTab === 'SUPPLIERS' && p.type === 'SUPPLIER')) &&
     (
-      p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.phone.includes(searchQuery) ||
+      (p.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (p.phone || '').includes(searchQuery) ||
       (p.address || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (p.balanceCategory || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (p.balanceSubCategory || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -155,64 +158,84 @@ export default function Parties() {
     e.preventDefault();
     if (!farmId) return;
     try {
-      const batch = writeBatch(db);
-      
-      const pAmt = Number(partnerForm.investmentAmount);
+      const pAmt = Number(partnerForm.investmentAmount) || 0;
+      const pShare = Number(partnerForm.profitSharePercentage) || 0;
+      const pDiv = Number(partnerForm.dividendPayable) || 0;
 
       if (editingId) {
-        // Find old partner investment logic is tricky for balance adjustment, so we will skip adjusting past balance edits here, but normally you'd revert old amount and apply new.
-        // Let's assume editing just updates partner details, but investment amount edit doesn't change bank balance automatically to avoid complex cascading issues without a proper transaction ledger.
-        batch.update(doc(db, 'partners', editingId), { 
+        await updateDoc(doc(db, 'partners', editingId), {
           name: partnerForm.name,
-          investmentAmount: pAmt, 
-          profitSharePercentage: Number(partnerForm.profitSharePercentage), 
+          investmentAmount: pAmt,
+          profitSharePercentage: pShare,
           phone: partnerForm.phone,
           joiningDateBS: partnerForm.joiningDateBS,
-          dividendPayable: Number(partnerForm.dividendPayable),
+          dividendPayable: pDiv,
           email: partnerForm.email || '',
           address: partnerForm.address || '',
-          photoUrl: partnerForm.photoUrl || ''
+          photoUrl: partnerForm.photoUrl || '',
         });
       } else {
-        const newPartnerRef = doc(collection(db, 'partners'));
-        batch.set(newPartnerRef, { 
-          farmId, 
-          name: partnerForm.name,
-          investmentAmount: pAmt, 
-          profitSharePercentage: Number(partnerForm.profitSharePercentage), 
-          phone: partnerForm.phone,
-          joiningDateBS: partnerForm.joiningDateBS,
-          dividendPayable: Number(partnerForm.dividendPayable),
-          email: partnerForm.email || '',
-          address: partnerForm.address || '',
-          photoUrl: partnerForm.photoUrl || ''
-        });
-
-        // Add a transaction record for investment
-        const txRef = doc(collection(db, 'transactions'));
-        batch.set(txRef, {
-          farmId,
-          type: 'CAPITAL_INFLOW',
-          amount: pAmt,
-          category: 'Partner Capital',
-          partyId: newPartnerRef.id,
-          accountId: partnerForm.accountId,
-          paymentMethod: partnerForm.paymentMethod,
-          dateBS: partnerForm.joiningDateBS,
-          notes: `Capital Investment by ${partnerForm.name}`,
-          createdAt: Date.now(),
-        });
-
-        // Update account balance
-        if (partnerForm.accountId) {
-          const acc = accounts.find(a => a.id === partnerForm.accountId);
-          if (acc) {
-            batch.update(doc(db, 'bankAccounts', acc.id), { currentBalance: acc.currentBalance + pAmt });
+        await runTransaction(db, async (transaction) => {
+          let accRef: ReturnType<typeof doc> | null = null;
+          let accSnap: any = null;
+          if (partnerForm.accountId && pAmt > 0) {
+            accRef = doc(db, 'bankAccounts', partnerForm.accountId);
+            accSnap = await transaction.get(accRef);
           }
-        }
+
+          const now = Date.now();
+          const newPartnerRef = doc(collection(db, 'partners'));
+          transaction.set(newPartnerRef, {
+            farmId,
+            name: partnerForm.name,
+            investmentAmount: pAmt,
+            profitSharePercentage: pShare,
+            phone: partnerForm.phone,
+            joiningDateBS: partnerForm.joiningDateBS,
+            dividendPayable: pDiv,
+            email: partnerForm.email || '',
+            address: partnerForm.address || '',
+            photoUrl: partnerForm.photoUrl || '',
+          });
+
+          if (pAmt > 0) {
+            const contribRef = doc(collection(db, 'partnerContributions'));
+            const txRef = doc(collection(db, 'transactions'));
+
+            transaction.set(contribRef, {
+              farmId,
+              partnerId: newPartnerRef.id,
+              partnerName: partnerForm.name,
+              amount: pAmt,
+              dateBS: partnerForm.joiningDateBS,
+              targetAccountId: partnerForm.accountId || '',
+              paymentMethod: partnerForm.paymentMethod,
+              notes: `Initial Capital Investment by ${partnerForm.name}`,
+              transactionId: txRef.id,
+              createdAt: now,
+            });
+
+            transaction.set(txRef, {
+              farmId,
+              type: 'CAPITAL_INFLOW',
+              amount: pAmt,
+              category: 'Partner Capital',
+              partyId: newPartnerRef.id,
+              accountId: partnerForm.accountId || '',
+              paymentMethod: partnerForm.paymentMethod,
+              dateBS: partnerForm.joiningDateBS,
+              notes: `Capital Investment by ${partnerForm.name}`,
+              contributionId: contribRef.id,
+              createdAt: now,
+            });
+
+            if (accRef && accSnap && accSnap.exists()) {
+              const curBal = Number(accSnap.data().currentBalance) || 0;
+              transaction.update(accRef, { currentBalance: curBal + pAmt });
+            }
+          }
+        });
       }
-      
-      await batch.commit();
 
       setIsPartnerModalOpen(false);
       setPartnerForm(initialPartner);
@@ -233,12 +256,12 @@ export default function Parties() {
   const openEditParty = (party: Party) => {
     setEditingId(party.id);
     setPartyForm({
-      name: party.name,
-      type: party.type as 'BUYER' | 'SUPPLIER',
-      phone: party.phone,
+      name: party.name || '',
+      type: (party.type as 'BUYER' | 'SUPPLIER') || 'BUYER',
+      phone: party.phone || '',
       address: party.address || '',
       panVat: party.panVat || '',
-      pendingBalance: party.pendingBalance,
+      pendingBalance: Number(party.pendingBalance) || 0,
       balanceCategory: party.balanceCategory || '',
       balanceSubCategory: party.balanceSubCategory || '',
       balanceReason: party.balanceReason || '',
@@ -272,37 +295,61 @@ export default function Parties() {
 
       {/* Financial Summary Overview Header */}
       <FinancialSummaryHeader 
-        onSelectReceivables={() => { setActiveTab('PARTIES'); setFilterType('BUYER'); }}
-        onSelectPayables={() => { setActiveTab('PARTIES'); setFilterType('SUPPLIER'); }}
+        onSelectReceivables={() => setActiveTab('BUYERS')}
+        onSelectPayables={() => setActiveTab('SUPPLIERS')}
       />
 
-      <div className="flex border-b border-stone-200 space-x-6">
+      <div className="flex flex-wrap border-b border-stone-200 gap-4 sm:gap-6">
         <button
-          onClick={() => setActiveTab('PARTIES')}
-          className={`pb-3 text-sm font-medium transition-colors border-b-2 flex items-center space-x-2 ${
-            activeTab === 'PARTIES' ? 'border-green-600 text-green-700' : 'border-transparent text-stone-500 hover:text-stone-700'
+          onClick={() => setActiveTab('BUYERS')}
+          className={`pb-3 text-sm font-semibold transition-colors border-b-2 flex items-center space-x-2 ${
+            activeTab === 'BUYERS' ? 'border-green-600 text-green-700' : 'border-transparent text-stone-500 hover:text-stone-700'
           }`}
         >
           <Users size={18} />
-          <span>{t.buyers} & {t.suppliers}</span>
+          <span>{t.buyers}</span>
+          <span className={`px-2 py-0.5 text-xs rounded-full font-bold ${
+            activeTab === 'BUYERS' ? 'bg-green-100 text-green-800' : 'bg-stone-100 text-stone-600'
+          }`}>
+            {buyersCount}
+          </span>
+        </button>
+        <button
+          onClick={() => setActiveTab('SUPPLIERS')}
+          className={`pb-3 text-sm font-semibold transition-colors border-b-2 flex items-center space-x-2 ${
+            activeTab === 'SUPPLIERS' ? 'border-rose-600 text-rose-700' : 'border-transparent text-stone-500 hover:text-stone-700'
+          }`}
+        >
+          <Users size={18} />
+          <span>{t.suppliers}</span>
+          <span className={`px-2 py-0.5 text-xs rounded-full font-bold ${
+            activeTab === 'SUPPLIERS' ? 'bg-rose-100 text-rose-800' : 'bg-stone-100 text-stone-600'
+          }`}>
+            {suppliersCount}
+          </span>
         </button>
         <button
           onClick={() => setActiveTab('PARTNERS')}
-          className={`pb-3 text-sm font-medium transition-colors border-b-2 flex items-center space-x-2 ${
+          className={`pb-3 text-sm font-semibold transition-colors border-b-2 flex items-center space-x-2 ${
             activeTab === 'PARTNERS' ? 'border-blue-600 text-blue-700' : 'border-transparent text-stone-500 hover:text-stone-700'
           }`}
         >
           <Briefcase size={18} />
           <span>{t.partners}</span>
+          <span className={`px-2 py-0.5 text-xs rounded-full font-bold ${
+            activeTab === 'PARTNERS' ? 'bg-blue-100 text-blue-800' : 'bg-stone-100 text-stone-600'
+          }`}>
+            {partners.length}
+          </span>
         </button>
       </div>
 
-      {activeTab === 'PARTIES' && (
+      {(activeTab === 'BUYERS' || activeTab === 'SUPPLIERS') && (
         <div className="space-y-6 animate-in fade-in duration-300">
 
           <div className="flex flex-col sm:flex-row justify-between items-center gap-4 bg-white p-4 rounded-2xl border border-stone-200 shadow-sm">
             <div className="flex w-full sm:w-auto items-center space-x-4">
-              <div className="relative w-full sm:w-64">
+              <div className="relative w-full sm:w-72">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" size={18} />
                 <input 
                   type="text" 
@@ -312,22 +359,26 @@ export default function Parties() {
                   className="w-full pl-10 pr-4 py-2 border border-stone-200 rounded-xl focus:outline-none focus:border-green-500 focus:ring-1 focus:ring-green-500"
                 />
               </div>
-              <div className="flex items-center space-x-2 border-l pl-4 border-stone-200">
-                <Filter size={18} className="text-stone-400" />
-                <select 
-                  value={filterType}
-                  onChange={e => setFilterType(e.target.value as any)}
-                  className="bg-transparent text-sm font-medium text-stone-700 focus:outline-none"
-                >
-                  <option value="ALL">All Types</option>
-                  <option value="BUYER">{t.buyers}</option>
-                  <option value="SUPPLIER">{t.suppliers}</option>
-                </select>
-              </div>
             </div>
-            <button onClick={() => { setPartyForm(initialParty); setEditingId(null); setIsPartyModalOpen(true); }} className="w-full sm:w-auto flex items-center justify-center space-x-2 px-5 py-2.5 bg-green-600 text-white font-medium rounded-xl hover:bg-green-700 transition-colors">
+            <button
+              onClick={() => {
+                setPartyForm({
+                  ...initialParty,
+                  type: activeTab === 'BUYERS' ? 'BUYER' : 'SUPPLIER',
+                });
+                setEditingId(null);
+                setIsPartyModalOpen(true);
+              }}
+              className={`w-full sm:w-auto flex items-center justify-center space-x-2 px-5 py-2.5 text-white font-medium rounded-xl transition-colors ${
+                activeTab === 'BUYERS' ? 'bg-green-600 hover:bg-green-700' : 'bg-rose-600 hover:bg-rose-700'
+              }`}
+            >
               <Plus size={18} />
-              <span>{t.addParty}</span>
+              <span>
+                {activeTab === 'BUYERS'
+                  ? (language === 'ne' ? 'क्रेता (ग्राहक) थप्नुहोस्' : 'Add Buyer')
+                  : (language === 'ne' ? 'आपूर्तिकर्ता थप्नुहोस्' : 'Add Supplier')}
+              </span>
             </button>
           </div>
 
@@ -383,7 +434,7 @@ export default function Parties() {
                                 party.type === 'BUYER' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
                               }`}
                             >
-                              {party.name.charAt(0)}
+                              {(party.name || '?').charAt(0)}
                             </span>
                             <span className="font-semibold text-stone-900">{party.name}</span>
                           </div>
@@ -681,7 +732,7 @@ export default function Parties() {
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-stone-700 mb-1">{t.phone}</label>
-                    <input type="text" required value={partyForm.phone} onChange={e => setPartyForm({...partyForm, phone: e.target.value})} className="w-full px-3.5 py-2 border border-stone-200 rounded-xl focus:ring-2 focus:ring-green-500 text-sm" />
+                    <input type="text" value={partyForm.phone} onChange={e => setPartyForm({...partyForm, phone: e.target.value})} placeholder={language === 'ne' ? 'ऐच्छिक' : 'Optional'} className="w-full px-3.5 py-2 border border-stone-200 rounded-xl focus:ring-2 focus:ring-green-500 text-sm" />
                   </div>
                 </div>
 

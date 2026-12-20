@@ -105,10 +105,10 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
             {formatCurrency(summary.totalCashBankBalance)}
           </div>
           <div className="flex items-center justify-between text-[11px] text-emerald-800/80 mt-1 font-medium">
-            <span className="truncate max-w-[160px] sm:max-w-[190px]" title={`Investment ${formatCurrency(summary.totalInvestment)} - Expense ${formatCurrency(summary.totalExpense)}`}>
+            <span className="truncate max-w-[160px] sm:max-w-[190px]" title={`Investment ${formatCurrency(summary.totalInvestment)} + Income ${formatCurrency(summary.totalIncome)} - Expense ${formatCurrency(summary.totalExpense)}`}>
               {language === 'ne' 
-                ? `लगानी ${formatCurrency(summary.totalInvestment)} - खर्च ${formatCurrency(summary.totalExpense)}`
-                : `Inv. ${formatCurrency(summary.totalInvestment)} - Exp. ${formatCurrency(summary.totalExpense)}`}
+                ? `लगानी + आम्दानी - खर्च`
+                : `Inv. + Inc. - Exp.`}
             </span>
             <span className="underline decoration-emerald-400/60 underline-offset-2 ml-1 shrink-0">
               {isDropdownOpen 
@@ -131,8 +131,8 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
               </h4>
               <p className="text-[11px] text-stone-500 mt-0.5">
                 {language === 'ne' 
-                  ? 'कुल लगानीबाट कुल खर्च घटाएर बाँकी रकम' 
-                  : 'Remaining balance: Total Investment minus Total Expense'}
+                  ? 'कुल लगानी + प्राप्त आम्दानी - कुल खर्च' 
+                  : 'Total Investment + Paid Income minus Total Expense'}
               </p>
             </div>
             <button 
@@ -143,14 +143,18 @@ export default function CashBankBalanceCard({ className = '', dropdownAlign = 'r
             </button>
           </div>
 
-          {/* Investment vs Expense Formula Banner */}
+          {/* Investment + Income vs Expense Formula Banner */}
           <div className="p-3 bg-emerald-50/70 border-b border-emerald-100 text-xs">
             <div className="flex justify-between items-center text-stone-700 font-medium mb-1">
               <span>{language === 'ne' ? 'कुल लगानी (Total Investment):' : 'Total Investment:'}</span>
               <span className="font-bold text-emerald-800">{formatCurrency(summary.totalInvestment)}</span>
             </div>
+            <div className="flex justify-between items-center text-stone-700 font-medium mb-1">
+              <span>{language === 'ne' ? 'प्राप्त आम्दानी (Cash/Bank Income):' : 'Paid Income:'}</span>
+              <span className="font-bold text-emerald-700">+ {formatCurrency(summary.totalIncome)}</span>
+            </div>
             <div className="flex justify-between items-center text-stone-700 font-medium mb-1.5">
-              <span>{language === 'ne' ? 'कुल खर्च (Total Expense):' : 'Total Expense:'}</span>
+              <span>{language === 'ne' ? 'कुल खर्च (Paid Expense):' : 'Paid Expense:'}</span>
               <span className="font-bold text-rose-700">- {formatCurrency(summary.totalExpense)}</span>
             </div>
             <div className="border-t border-emerald-200 pt-1.5 flex justify-between items-center font-bold text-emerald-950 text-sm">
