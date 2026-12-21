@@ -7,12 +7,13 @@ const cleanEnv = (val?: string): string =>
   (val || '').trim().replace(/,$/, '').trim().replace(/^["']+|["']+$/g, '').trim();
 
 const firebaseConfig = {
-  apiKey: cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY),
-  authDomain: cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN),
-  projectId: cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID),
-  storageBucket: cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET),
-  messagingSenderId: cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID),
-  appId: cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID),
+  const firebaseConfig = {
+  apiKey: "AIzaSyBwj4eeEZ4mG7uBJ162UchkUc9HAvQOTrI",
+  authDomain: "agrifarm-management-system.firebaseapp.com",
+  projectId: "agrifarm-management-system",
+  storageBucket: "agrifarm-management-system.firebasestorage.app",
+  messagingSenderId: "218610140216",
+  appId: "1:218610140216:web:3aeddc2c3d4324b25e52cd"
 };
 
 export const isFirebaseConfigured = Boolean(
