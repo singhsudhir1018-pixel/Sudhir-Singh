@@ -17,7 +17,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 export default function Layout() {
   const isOnline = useNetworkStatus();
-  const { language, setLanguage, user, farmId, setPreferences } = useAppStore();
+  const { language, setLanguage, user, farmId, setUser, setFarmId, setPreferences } = useAppStore();
   const [farmName, setFarmName] = useState('');
   const [farmLogo, setFarmLogo] = useState('');
   const location = useLocation();
@@ -98,7 +98,16 @@ export default function Layout() {
   }, []);
 
   const handleLogout = async () => {
-    await signOut(auth);
+    setIsDropdownOpen(false);
+    try {
+      await signOut(auth);
+    } catch (err) {
+      console.warn('Sign out warning:', err);
+    } finally {
+      setUser(null);
+      setFarmId(null);
+      navigate('/', { replace: true });
+    }
   };
 
   const navItems = [

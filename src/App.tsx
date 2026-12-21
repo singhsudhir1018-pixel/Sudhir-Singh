@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db } from './lib/firebase';
+import { auth, db, isFirebaseConfigured } from './lib/firebase';
 import { useAppStore } from './store';
 import { nativeMobileService } from './services/nativeMobileService';
 import Layout from './components/Layout';
@@ -31,13 +31,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!isFirebaseConfigured) {
+      setUser(null);
+      setFarmId(null);
+      setLoading(false);
+      return;
+    }
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      // Don't overwrite if we are using the dummy user in UI preview mode
-      if (auth.app.options.apiKey === 'dummy-key' && useAppStore.getState().user?.uid === 'dummy') {
-        setLoading(false);
-        return;
-      }
-      
       if (firebaseUser) {
         try {
           const userRef = doc(db, 'users', firebaseUser.uid);

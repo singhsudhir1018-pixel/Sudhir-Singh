@@ -15,9 +15,16 @@ const firebaseConfig = {
   appId: cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID),
 };
 
-// Initialize Firebase using Vite env vars (or safe fallback placeholders for UI preview)
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey &&
+    firebaseConfig.authDomain &&
+    firebaseConfig.projectId &&
+    firebaseConfig.apiKey !== 'dummy-key'
+);
+
+// Initialize Firebase using Vite env vars (never permits Demo Admin login when missing)
 const app = initializeApp(
-  firebaseConfig.apiKey
+  isFirebaseConfigured
     ? firebaseConfig
     : {
         apiKey: 'dummy-key',
