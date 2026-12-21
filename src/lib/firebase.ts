@@ -7,7 +7,6 @@ const cleanEnv = (val?: string): string =>
   (val || '').trim().replace(/,$/, '').trim().replace(/^["']+|["']+$/g, '').trim();
 
 const firebaseConfig = {
-  const firebaseConfig = {
   apiKey: "AIzaSyBwj4eeEZ4mG7uBJ162UchkUc9HAvQOTrI",
   authDomain: "agrifarm-management-system.firebaseapp.com",
   projectId: "agrifarm-management-system",
