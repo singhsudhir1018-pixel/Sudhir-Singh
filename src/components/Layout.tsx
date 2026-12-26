@@ -112,7 +112,6 @@ export default function Layout() {
 
   const navItems = [
     { path: '/', label: t.dashboard, icon: LayoutDashboard },
-    { path: '/tasks', label: t.tasks, icon: CheckSquare },
     { path: '/transactions', label: t.transactions, icon: Receipt },
     { path: '/accounts', label: t.cashAndBank || 'Cash & Bank', icon: Landmark },
     { path: '/inventory', label: t.inventory, icon: Package },
@@ -122,6 +121,7 @@ export default function Layout() {
     { path: '/parties', label: t.parties, icon: Users },
     { path: '/gallery', label: t.galleryAndReceipts || 'Gallery & Receipts', icon: Images },
     { path: '/finance', label: t.finance, icon: PieChart },
+    { path: '/tasks', label: t.tasks, icon: CheckSquare },
     { path: '/settings', label: t.settings, icon: SettingsIcon },
   ];
 

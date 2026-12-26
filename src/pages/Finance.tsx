@@ -159,10 +159,10 @@ export default function Finance() {
     };
   }, [farmId]);
 
-  const totalIncome = transactions.filter((tx) => tx.type === 'INCOME').reduce((sum, tx) => sum + tx.amount, 0);
-  const totalExpense = transactions.filter((tx) => tx.type === 'EXPENSE').reduce((sum, tx) => sum + tx.amount, 0);
+  const totalIncome = transactions.filter((tx) => tx.type === 'INCOME' && tx.paymentMethod !== 'CREDIT' && tx.paymentMethod !== 'ADVANCE').reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+  const totalExpense = transactions.filter((tx) => tx.type === 'EXPENSE' && tx.paymentMethod !== 'CREDIT' && tx.paymentMethod !== 'ADVANCE').reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
   const netProfit = totalIncome - totalExpense;
-  const totalCapital = partners.reduce((sum, p) => sum + p.investmentAmount, 0);
+  const totalCapital = partners.reduce((sum, p) => sum + (Number(p.investmentAmount) || 0), 0);
 
   const getPartyOrPartnerInfo = (tx: Transaction) =>
     resolvePartyOrPartnerInfo(tx, parties, partners, language);

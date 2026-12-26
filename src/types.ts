@@ -6,6 +6,12 @@ export interface Farm {
   createdAt: number;
 }
 
+export interface SettledLogAllocation {
+  logId: string;
+  batchId?: string;
+  amount: number;
+}
+
 export interface Transaction {
   id: string;
   farmId: string;
@@ -19,7 +25,8 @@ export interface Transaction {
   paymentMethod: string;
   dateBS: string;
   notes?: string;
-  partyBalanceEffect?: 'ADD_DUE' | 'REDUCE_DUE' | 'NONE';
+  partyBalanceEffect?: 'ADD_DUE' | 'REDUCE_DUE' | 'NONE' | 'SUPPLIER_ADVANCE_ADD' | 'SUPPLIER_ADVANCE_SETTLE';
+  settledLogAllocations?: SettledLogAllocation[];
   receiptUrl?: string;
   receiptName?: string;
   receiptType?: 'image' | 'pdf' | string;
@@ -105,6 +112,7 @@ export interface Category {
 export interface Party {
   id: string;
   farmId: string;
+  partyCode?: string;
   name: string;
   type: 'BUYER' | 'SUPPLIER';
   phone: string;
@@ -113,11 +121,13 @@ export interface Party {
   photoUrl?: string;
   panVat?: string;
   pendingBalance: number;
+  advanceBalance?: number;
   balanceCategory?: string;
   balanceSubCategory?: string;
   balanceReason?: string;
   initialBalance?: number;
   initialBalanceDateBS?: string;
+  createdAt?: number;
 }
 
 export interface Partner {
@@ -183,6 +193,8 @@ export interface LivestockLog {
   notes?: string;
   transactionId?: string;
   creditTransactionId?: string;
+  creditOnlyPartyId?: string;
+  creditOnlyAmount?: number;
   createdAt: number;
 }
 
@@ -204,12 +216,46 @@ export interface Lease {
 export interface Employee {
   id: string;
   farmId: string;
+  // 1. Basic & Personal Info
+  photoUrl?: string;
   name: string;
+  nameEn?: string;
+  employeeCode?: string;
+  dobBS?: string;
+  age?: number;
+  gender?: 'MALE' | 'FEMALE' | 'OTHER';
+  phone?: string;
+  whatsapp?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  permanentAddress?: string;
+  temporaryAddress?: string;
+  citizenshipNo?: string;
+  // 2. Role & Farm Assignment
   role: string;
-  type: 'PERMANENT' | 'DAILY_WAGE';
-  rate: number;
+  department?: string;
+  type: 'PERMANENT' | 'CONTRACT' | 'SEASONAL' | 'DAILY_WAGE';
   joinDateBS: string;
-  status: 'ACTIVE' | 'INACTIVE';
+  status: 'ACTIVE' | 'ON_LEAVE' | 'RESIGNED' | 'INACTIVE';
+  reportingSupervisor?: string;
+  // 3. Payroll & Attendance
+  salaryType?: 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'TASK_BASED';
+  rate: number;
+  paymentMethod?: 'CASH' | 'BANK' | 'WALLET';
+  bankName?: string;
+  bankBranch?: string;
+  bankAccountNumber?: string;
+  walletProvider?: string;
+  walletId?: string;
+  ssfEnabled?: boolean;
+  ssfNumber?: string;
+  pensionAmount?: number;
+  bonusAmount?: number;
+  advanceBalance?: number;
+  shift?: 'MORNING' | 'DAY' | 'NIGHT' | 'FLEXIBLE';
+  overtimeRate?: number;
+  notes?: string;
+  createdAt?: number;
 }
 
 export interface Attendance {

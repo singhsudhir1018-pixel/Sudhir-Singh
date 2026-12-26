@@ -10,15 +10,67 @@ import { db } from './firebase';
 import { InventoryItem, InventoryLog, Transaction } from '../types';
 import { normalizeItemLots, summarizeLots } from './inventoryLotHelper';
 
+export function isNonCashPaymentMethod(method?: string): boolean {
+  return method === 'CREDIT' || method === 'ADVANCE';
+}
+
 export function getTxPartyDelta(
   tx: Pick<Transaction, 'amount' | 'paymentMethod' | 'partyBalanceEffect'>
 ): number {
   const amt = Number(tx.amount) || 0;
-  if (tx.partyBalanceEffect === 'NONE') return 0;
+  if (
+    tx.partyBalanceEffect === 'NONE' ||
+    tx.partyBalanceEffect === 'SUPPLIER_ADVANCE_ADD' ||
+    tx.partyBalanceEffect === 'SUPPLIER_ADVANCE_SETTLE'
+  ) {
+    return 0;
+  }
   if (tx.partyBalanceEffect === 'ADD_DUE') return amt;
   if (tx.partyBalanceEffect === 'REDUCE_DUE') return -amt;
   // Legacy transactions without partyBalanceEffect
-  return tx.paymentMethod === 'CREDIT' ? amt : -amt;
+  return isNonCashPaymentMethod(tx.paymentMethod) ? amt : -amt;
+}
+
+export function getTxPartyAdvanceDelta(
+  tx: Pick<Transaction, 'amount' | 'partyBalanceEffect'>
+): number {
+  const amt = Number(tx.amount) || 0;
+  if (tx.partyBalanceEffect === 'SUPPLIER_ADVANCE_ADD') return amt;
+  if (tx.partyBalanceEffect === 'SUPPLIER_ADVANCE_SETTLE') return -amt;
+  return 0;
+}
+
+/**
+ * Unified signed Supplier Khata delta:
+ *  - Negative (-): we owe supplier (credit purchase, purchase from advance, or cash refund received)
+ *  - Positive (+): supplier owes us (cash/bank payment or advance paid to supplier)
+ */
+export function getSupplierNetDelta(
+  tx: Pick<Transaction, 'amount' | 'paymentMethod' | 'partyBalanceEffect'>
+): number {
+  const amt = Number(tx.amount) || 0;
+  if (tx.partyBalanceEffect === 'NONE') return 0;
+  if (tx.partyBalanceEffect === 'ADD_DUE') return -amt;
+  if (tx.partyBalanceEffect === 'SUPPLIER_ADVANCE_SETTLE') return -amt;
+  if (tx.partyBalanceEffect === 'REDUCE_DUE') return amt;
+  if (tx.partyBalanceEffect === 'SUPPLIER_ADVANCE_ADD') return amt;
+  // Legacy fallback without explicit partyBalanceEffect
+  return isNonCashPaymentMethod(tx.paymentMethod) ? -amt : amt;
+}
+
+/**
+ * Converts a signed Supplier net balance into non-overlapping pendingBalance / advanceBalance:
+ *  - net < 0  => pendingBalance = |net|, advanceBalance = 0 (दिन बाँकी)
+ *  - net > 0  => pendingBalance = 0, advanceBalance = net (फिर्ता लिन बाँकी / पेश्की)
+ */
+export function splitSupplierNet(net: number): {
+  pendingBalance: number;
+  advanceBalance: number;
+} {
+  const rounded = Math.round(net * 100) / 100;
+  if (rounded < 0) return { pendingBalance: Math.abs(rounded), advanceBalance: 0 };
+  if (rounded > 0) return { pendingBalance: 0, advanceBalance: rounded };
+  return { pendingBalance: 0, advanceBalance: 0 };
 }
 
 /**
@@ -71,7 +123,7 @@ export async function deleteTransactionAtomically(
 
     let accRef = null;
     let accSnap = null;
-    if (txData.accountId && txData.paymentMethod !== 'CREDIT') {
+    if (txData.accountId && !isNonCashPaymentMethod(txData.paymentMethod)) {
       accRef = doc(db, 'bankAccounts', txData.accountId);
       accSnap = await transaction.get(accRef);
     }
@@ -131,6 +183,24 @@ export async function deleteTransactionAtomically(
         });
       }
     });
+
+    // Read any livestockLogs & extra batches referenced by settledLogAllocations
+    const allocations = Array.isArray(txData.settledLogAllocations)
+      ? txData.settledLogAllocations.filter((a) => a && a.logId && (Number(a.amount) || 0) > 0)
+      : [];
+    const allocLogSnaps = await Promise.all(
+      allocations.map((a) => transaction.get(doc(db, 'livestockLogs', a.logId)))
+    );
+    const extraBatchIds = Array.from(
+      new Set(
+        allocations
+          .map((a) => a.batchId || '')
+          .filter((bid) => bid && bid !== txData.batchId)
+      )
+    );
+    const extraBatchSnaps = await Promise.all(
+      extraBatchIds.map((bid) => transaction.get(doc(db, 'batches', bid)))
+    );
 
     // Validate & prepare inventory lot reversals
     const pendingInvUpdates = new Map<
@@ -211,11 +281,32 @@ export async function deleteTransactionAtomically(
       transaction.update(accRef, { currentBalance: curBal + revertAmt });
     }
 
-    // 2. Revert Party pendingBalance
+    // 2. Revert Party pendingBalance & advanceBalance
     if (partyRef && partySnap && partySnap.exists()) {
-      const curPending = Number(partySnap.data().pendingBalance) || 0;
-      const delta = getTxPartyDelta(txData);
-      transaction.update(partyRef, { pendingBalance: curPending - delta });
+      const pd = partySnap.data();
+      const curPending = Number(pd.pendingBalance) || 0;
+      const curAdvance = Number(pd.advanceBalance) || 0;
+      if (pd.type === 'SUPPLIER') {
+        const curNet = curAdvance - curPending;
+        const deltaNet = getSupplierNetDelta(txData);
+        if (deltaNet !== 0) {
+          const { pendingBalance, advanceBalance } = splitSupplierNet(curNet - deltaNet);
+          transaction.update(partyRef, { pendingBalance, advanceBalance });
+        }
+      } else {
+        const delta = getTxPartyDelta(txData);
+        const advDelta = getTxPartyAdvanceDelta(txData);
+        const partyUpdates: Record<string, any> = {};
+        if (delta !== 0) {
+          partyUpdates.pendingBalance = Math.max(0, curPending - delta);
+        }
+        if (advDelta !== 0) {
+          partyUpdates.advanceBalance = Math.max(0, curAdvance - advDelta);
+        }
+        if (Object.keys(partyUpdates).length > 0) {
+          transaction.update(partyRef, partyUpdates);
+        }
+      }
     }
 
     // 3. Revert Batch totalExpense / totalIncome
@@ -250,6 +341,45 @@ export async function deleteTransactionAtomically(
     invLogSnaps.forEach((lSnap) => {
       if (lSnap.exists()) {
         transaction.delete(lSnap.ref);
+      }
+    });
+
+    // 5b. Revert livestockLogs & multi-batch totalIncome from settledLogAllocations
+    const extraBatchIncomeRevert = new Map<string, number>();
+    allocations.forEach((alloc, idx) => {
+      const logSnap = allocLogSnaps[idx];
+      const allocAmt = Math.max(0, Number(alloc.amount) || 0);
+      if (logSnap && logSnap.exists() && allocAmt > 0) {
+        const ld = logSnap.data() as any;
+        const total = Math.max(0, Number(ld.amount) || 0);
+        const curRec =
+          ld.receivedAmount !== undefined
+            ? Math.max(0, Number(ld.receivedAmount) || 0)
+            : total;
+        const nextRec = Math.max(0, curRec - allocAmt);
+        const nextRem = Math.max(0, total - nextRec);
+        const updates: Record<string, any> = {
+          receivedAmount: nextRec,
+          remainingAmount: nextRem,
+        };
+        if (ld.creditOnlyPartyId && !ld.transactionId && !ld.creditTransactionId) {
+          updates.creditOnlyAmount = Math.max(0, (Number(ld.creditOnlyAmount) || 0) + allocAmt);
+        }
+        transaction.update(logSnap.ref, updates);
+      }
+      if (alloc.batchId && alloc.batchId !== txData.batchId && allocAmt > 0) {
+        extraBatchIncomeRevert.set(
+          alloc.batchId,
+          (extraBatchIncomeRevert.get(alloc.batchId) || 0) + allocAmt
+        );
+      }
+    });
+    extraBatchSnaps.forEach((bSnap) => {
+      if (!bSnap.exists()) return;
+      const revertAmt = extraBatchIncomeRevert.get(bSnap.id) || 0;
+      if (revertAmt > 0) {
+        const curInc = Number(bSnap.data().totalIncome) || 0;
+        transaction.update(bSnap.ref, { totalIncome: Math.max(0, curInc - revertAmt) });
       }
     });
 

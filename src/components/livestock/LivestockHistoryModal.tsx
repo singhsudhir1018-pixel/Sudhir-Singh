@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { BankAccount, Batch, LivestockLog, LivestockSpecies, Party, Transaction } from '../../types';
 import NepaliDatePicker from '../NepaliDatePicker';
-import { getAliveCount, getMortalityPercent } from './livestockUtils';
+import { EffectiveSalePayment, getAliveCount, getMortalityPercent } from './livestockUtils';
 
 export interface EditLivestockLogPayload {
   quantity: number;
@@ -27,6 +27,7 @@ export interface EditLivestockLogPayload {
   paymentMethod: 'CASH' | 'BANK' | 'WALLET';
   accountId: string;
   notes: string;
+  syncToLedger?: boolean;
 }
 
 interface LivestockHistoryModalProps {
@@ -42,6 +43,16 @@ interface LivestockHistoryModalProps {
   onToggleStatus: (b: Batch) => void;
   onRevertLog: (l: LivestockLog) => void;
   onSaveEditLog: (log: LivestockLog, edited: EditLivestockLogPayload) => Promise<void>;
+  onSyncSaleLog?: (
+    log: LivestockLog,
+    paymentMethod: 'CASH' | 'BANK' | 'WALLET',
+    accountId: string
+  ) => Promise<void>;
+  onSyncAllUnlinkedSales?: (
+    logsToSync: LivestockLog[],
+    paymentMethod: 'CASH' | 'BANK' | 'WALLET',
+    accountId: string
+  ) => Promise<void>;
   deleteTargetBatch: Batch | null;
   setDeleteTargetBatch: (b: Batch | null) => void;
   isDeletingBatch: boolean;
@@ -51,9 +62,14 @@ interface LivestockHistoryModalProps {
   getBatchFinancials: (b: Batch) => {
     totalExpense: number;
     totalIncome: number;
+    paidIncome?: number;
+    creditIncome?: number;
     netProfit: number;
     linkedTxs?: Transaction[];
   };
+  allTransactions?: Transaction[];
+  effectiveSalePayments?: Map<string, EffectiveSalePayment>;
+  autoMatchedTxIds?: Map<string, string>;
   formatDate: (dateBS: string) => string;
   formatCurrency: (val: number) => string;
   language: 'en' | 'ne';
@@ -73,6 +89,8 @@ export default function LivestockHistoryModal({
   onToggleStatus,
   onRevertLog,
   onSaveEditLog,
+  onSyncSaleLog,
+  onSyncAllUnlinkedSales,
   deleteTargetBatch,
   setDeleteTargetBatch,
   isDeletingBatch,
@@ -80,6 +98,9 @@ export default function LivestockHistoryModal({
   getSpeciesLabel,
   getSupplierDisplay,
   getBatchFinancials,
+  allTransactions,
+  effectiveSalePayments,
+  autoMatchedTxIds,
   formatDate,
   formatCurrency,
   language,
@@ -96,13 +117,26 @@ export default function LivestockHistoryModal({
   const [editPaymentMethod, setEditPaymentMethod] = useState<'CASH' | 'BANK' | 'WALLET'>('CASH');
   const [editAccountId, setEditAccountId] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editSyncToLedger, setEditSyncToLedger] = useState(true);
   const [editError, setEditError] = useState<string | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  const [syncMethod, setSyncMethod] = useState<'CASH' | 'BANK' | 'WALLET'>('CASH');
+  const [syncAccountId, setSyncAccountId] = useState('');
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncingLogId, setSyncingLogId] = useState<string | null>(null);
+  const [syncFeedback, setSyncFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
   useEffect(() => {
     setEditingLog(null);
     setEditError(null);
     setIsSavingEdit(false);
+    setSyncFeedback(null);
+    const defaultCash = accounts.find((a) => a.status !== 'INACTIVE' && a.type === 'CASH');
+    if (defaultCash) {
+      setSyncMethod('CASH');
+      setSyncAccountId(defaultCash.id);
+    }
   }, [activeHistoryBatch?.id]);
 
   const resolvePartyName = (log: LivestockLog) => {
@@ -111,6 +145,14 @@ export default function LivestockHistoryModal({
       if (found) return found.name;
     }
     return log.partyName || '';
+  };
+
+  const resolvePartyCode = (log: LivestockLog) => {
+    if (log.partyId) {
+      const found = parties.find((p) => p.id === log.partyId);
+      if (found?.partyCode) return found.partyCode;
+    }
+    return '';
   };
 
   const mortalityLogs = activeHistoryLogs.filter((l) => l.eventType === 'MORTALITY');
@@ -139,6 +181,71 @@ export default function LivestockHistoryModal({
 
   const activeAccounts = accounts.filter((a) => a.status !== 'INACTIVE');
   const matchingEditAccounts = activeAccounts.filter((a) => a.type === editPaymentMethod);
+  const matchingSyncAccounts = activeAccounts.filter((a) => a.type === syncMethod);
+
+  const isLogLinkedTx = (l: LivestockLog) => {
+    const txs = allTransactions || batchFin?.linkedTxs || [];
+    const hasPaid = Boolean(l.transactionId && txs.some((tx) => tx.id === l.transactionId));
+    const hasCredit = Boolean(l.creditTransactionId && txs.some((tx) => tx.id === l.creditTransactionId));
+    const hasKhataSettlement = Boolean(
+      (effectiveSalePayments?.get(l.id)?.matchedSettlementTxIds.length || 0) > 0
+    );
+    const hasAutoMatch = Boolean(autoMatchedTxIds?.has(l.id));
+    return hasPaid || hasCredit || hasKhataSettlement || hasAutoMatch;
+  };
+
+  const unlinkedSaleLogs = saleLogs.filter((l) => {
+    const amt = Number(l.amount) || 0;
+    return amt > 0 && !isLogLinkedTx(l);
+  });
+
+  const handleTriggerSyncOne = async (log: LivestockLog) => {
+    if (!onSyncSaleLog || isSyncing) return;
+    setSyncingLogId(log.id);
+    setSyncFeedback(null);
+    try {
+      const targetAcc = syncAccountId || matchingSyncAccounts[0]?.id || '';
+      await onSyncSaleLog(log, syncMethod, targetAcc);
+      setSyncFeedback({
+        type: 'ok',
+        msg:
+          language === 'ne'
+            ? 'बिक्री रकम आम्दानी, कारोबार र क्रेताको खातामा सफलतापूर्वक जोडियो।'
+            : 'Sale synced to Income, Transactions & Buyer Khata.',
+      });
+    } catch (err: any) {
+      setSyncFeedback({
+        type: 'err',
+        msg: err?.message || (language === 'ne' ? 'जोड्न सकिएन।' : 'Failed to sync sale.'),
+      });
+    } finally {
+      setSyncingLogId(null);
+    }
+  };
+
+  const handleTriggerSyncAll = async () => {
+    if (!onSyncAllUnlinkedSales || unlinkedSaleLogs.length === 0 || isSyncing) return;
+    setIsSyncing(true);
+    setSyncFeedback(null);
+    try {
+      const targetAcc = syncAccountId || matchingSyncAccounts[0]?.id || '';
+      await onSyncAllUnlinkedSales(unlinkedSaleLogs, syncMethod, targetAcc);
+      setSyncFeedback({
+        type: 'ok',
+        msg:
+          language === 'ne'
+            ? `${unlinkedSaleLogs.length} वटा अधूरा बिक्रीहरू आम्दानी, कारोबार र क्रेताको खातामा जोडियो!`
+            : `Synced ${unlinkedSaleLogs.length} sale(s) to Income, Transactions & Buyer Khata!`,
+      });
+    } catch (err: any) {
+      setSyncFeedback({
+        type: 'err',
+        msg: err?.message || (language === 'ne' ? 'जोड्न सकिएन।' : 'Failed to sync sales.'),
+      });
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const openEditLogModal = (log: LivestockLog) => {
     const linkedPaidTx = (batchFin?.linkedTxs || []).find(
@@ -173,6 +280,7 @@ export default function LivestockHistoryModal({
     setEditPaymentMethod(pm);
     setEditAccountId(defaultAcc);
     setEditNotes(log.notes || '');
+    setEditSyncToLedger(true);
     setEditError(null);
   };
 
@@ -204,9 +312,10 @@ export default function LivestockHistoryModal({
     }
 
     const hasLinkedTx = Boolean(editingLog.transactionId || editingLog.creditTransactionId);
+    const willSync = editingLog.eventType === 'SALE' && (hasLinkedTx || editSyncToLedger);
     const rem = editingLog.eventType === 'SALE' ? Math.max(0, total - rec) : 0;
 
-    if (editingLog.eventType === 'SALE' && hasLinkedTx && rem > 0 && !editPartyId) {
+    if (editingLog.eventType === 'SALE' && willSync && rem > 0 && !editPartyId) {
       setEditError(
         language === 'ne'
           ? 'बाँकी रकम (उधारो) भएकोले कृपया क्रेता/ग्राहक छान्नुहोस्।'
@@ -228,6 +337,7 @@ export default function LivestockHistoryModal({
         paymentMethod: editPaymentMethod,
         accountId: editAccountId,
         notes: editNotes.trim(),
+        syncToLedger: willSync,
       });
       setEditingLog(null);
     } catch (err: any) {
@@ -243,6 +353,13 @@ export default function LivestockHistoryModal({
   const editRecNum = Math.max(0, Number(editReceivedAmount) || 0);
   const editRemNum = editingLog?.eventType === 'SALE' ? Math.max(0, editTotalNum - editRecNum) : 0;
   const editHasLinkedTx = Boolean(editingLog?.transactionId || editingLog?.creditTransactionId);
+  const editWillShowAccount = Boolean(
+    editingLog &&
+      ((editHasLinkedTx &&
+        ((editingLog.eventType === 'SALE' && editRecNum > 0) ||
+          (editingLog.eventType !== 'SALE' && editTotalNum > 0))) ||
+        (editingLog.eventType === 'SALE' && !editHasLinkedTx && editSyncToLedger && editRecNum > 0))
+  );
 
   return (
     <>
@@ -338,6 +455,14 @@ export default function LivestockHistoryModal({
                     <div className="text-base font-bold text-emerald-700 tabular-nums">
                       {formatCurrency(batchFin.totalIncome)}
                     </div>
+                    {(batchFin.creditIncome || 0) > 0 && (
+                      <div className="text-[11px] text-rose-600 font-semibold mt-0.5 tabular-nums">
+                        {language === 'ne'
+                          ? 'उधारो बाँकी (आम्दानीमा नजोडिएको)'
+                          : 'Pending Due (not in income)'}
+                        : {formatCurrency(batchFin.creditIncome || 0)}
+                      </div>
+                    )}
                   </div>
                   <ArrowUpRight size={18} className="text-emerald-600" />
                 </div>
@@ -424,6 +549,88 @@ export default function LivestockHistoryModal({
                   </div>
                 </div>
 
+                {/* Unlinked Sales Sync Banner */}
+                {syncFeedback && (
+                  <div
+                    className={`mb-3 p-3 rounded-xl border text-xs font-semibold flex items-center justify-between ${
+                      syncFeedback.type === 'ok'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    <span>{syncFeedback.msg}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSyncFeedback(null)}
+                      className="font-bold ml-2"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
+                {unlinkedSaleLogs.length > 0 && onSyncAllUnlinkedSales && (
+                  <div className="mb-3 p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5">
+                    <div className="flex items-start gap-2 text-amber-900">
+                      <AlertCircle size={17} className="shrink-0 mt-0.5 text-amber-600" />
+                      <div className="text-xs leading-relaxed">
+                        <strong>
+                          {language === 'ne'
+                            ? `${unlinkedSaleLogs.length} वटा बिक्री रेकर्ड कारोबार र क्रेताको खातामा जोडिएको छैन।`
+                            : `${unlinkedSaleLogs.length} sale record(s) are not yet synced to Transactions & Buyer Khata.`}
+                        </strong>{' '}
+                        <span>
+                          {language === 'ne'
+                            ? 'तलबाट प्राप्त रकम जम्मा हुने खाता छानेर एकै क्लिकमा प्राप्त रकम आम्दानी/कारोबारमा र बाँकी रकम क्रेताको "लिन बाँकी" खातामा जोड्नुहोस्।'
+                            : 'Choose an account below to sync received amounts into Income/Transactions and remaining dues into Buyer Khata.'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={syncMethod}
+                        onChange={(e) => {
+                          const nextMethod = e.target.value as 'CASH' | 'BANK' | 'WALLET';
+                          const nextAcc = activeAccounts.find((a) => a.type === nextMethod);
+                          setSyncMethod(nextMethod);
+                          setSyncAccountId(nextAcc?.id || '');
+                        }}
+                        className="px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-semibold text-stone-800"
+                      >
+                        <option value="CASH">{t.cash || 'Cash'}</option>
+                        <option value="BANK">{t.bank || 'Bank'}</option>
+                        <option value="WALLET">{t.wallet || 'Wallet'}</option>
+                      </select>
+                      {matchingSyncAccounts.length > 0 && (
+                        <select
+                          value={syncAccountId || matchingSyncAccounts[0].id}
+                          onChange={(e) => setSyncAccountId(e.target.value)}
+                          className="px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-semibold text-stone-800"
+                        >
+                          {matchingSyncAccounts.map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {acc.name} — {formatCurrency(Number(acc.currentBalance) || 0)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isSyncing}
+                        onClick={handleTriggerSyncAll}
+                        className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs disabled:opacity-60"
+                      >
+                        {isSyncing && <Loader2 size={13} className="animate-spin" />}
+                        <span>
+                          {language === 'ne'
+                            ? `सबै (${unlinkedSaleLogs.length}) कारोबार र खातामा जोड्नुहोस्`
+                            : `Sync All (${unlinkedSaleLogs.length}) to Ledger & Khata`}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {visibleLogs.length === 0 ? (
                   <div className="p-6 text-center text-sm text-stone-500 border border-stone-200 rounded-xl">
                     {language === 'ne'
@@ -460,11 +667,13 @@ export default function LivestockHistoryModal({
                         {visibleLogs.map((l) => {
                           const pName = resolvePartyName(l);
                           const totalAmt = Number(l.amount) || 0;
+                          const eff = l.eventType === 'SALE' ? effectiveSalePayments?.get(l.id) : undefined;
                           const hasSplit =
                             l.eventType === 'SALE' &&
-                            (l.receivedAmount !== undefined || l.remainingAmount !== undefined);
-                          const recAmt = Number(l.receivedAmount) || 0;
-                          const remAmt = Number(l.remainingAmount) || 0;
+                            (l.receivedAmount !== undefined || l.remainingAmount !== undefined || Boolean(eff));
+                          const recAmt = eff ? eff.receivedAmount : Number(l.receivedAmount) || 0;
+                          const remAmt = eff ? eff.remainingAmount : Number(l.remainingAmount) || 0;
+                          const settledViaKhata = eff?.settledViaKhata || 0;
 
                           return (
                             <tr key={l.id} className="hover:bg-stone-50/70">
@@ -514,7 +723,14 @@ export default function LivestockHistoryModal({
                                   : `+${l.quantity}`}
                               </td>
                               <td className="py-2 px-3 font-medium text-stone-800 whitespace-nowrap">
-                                {pName || '-'}
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span>{pName || '-'}</span>
+                                  {resolvePartyCode(l) && (
+                                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 border border-stone-200">
+                                      {resolvePartyCode(l)}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-2 px-3 text-right tabular-nums whitespace-nowrap">
                                 {totalAmt > 0 ? (
@@ -531,6 +747,34 @@ export default function LivestockHistoryModal({
                                           <span className="text-rose-600 font-semibold">
                                             · {language === 'ne' ? 'बाँकी' : 'Due'}: {formatCurrency(remAmt)}
                                           </span>
+                                        )}
+                                        {settledViaKhata > 0 && (
+                                          <div className="text-[10px] text-emerald-600 font-medium">
+                                            {language === 'ne'
+                                              ? `खाताबाट प्राप्त: ${formatCurrency(settledViaKhata)}`
+                                              : `Received via Khata: ${formatCurrency(settledViaKhata)}`}
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                    {l.eventType === 'SALE' && !isLogLinkedTx(l) && (
+                                      <div className="mt-1 flex items-center justify-end gap-1.5">
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                                          {language === 'ne' ? 'जोडिएको छैन' : 'Not synced'}
+                                        </span>
+                                        {onSyncSaleLog && (
+                                          <button
+                                            type="button"
+                                            disabled={syncingLogId === l.id || isSyncing}
+                                            onClick={() => handleTriggerSyncOne(l)}
+                                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold disabled:opacity-50"
+                                          >
+                                            {syncingLogId === l.id
+                                              ? '...'
+                                              : language === 'ne'
+                                              ? 'जोड्नुहोस्'
+                                              : 'Sync'}
+                                          </button>
                                         )}
                                       </div>
                                     )}
@@ -783,6 +1027,7 @@ export default function LivestockHistoryModal({
                   </div>
 
                   {editingLog.eventType === 'SALE' ? (
+                    <div className="space-y-2">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-semibold text-stone-600 mb-1.5">
@@ -825,6 +1070,14 @@ export default function LivestockHistoryModal({
                         </div>
                       </div>
                     </div>
+                    {(effectiveSalePayments?.get(editingLog.id)?.settledViaKhata || 0) > 0 && (
+                      <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                        {language === 'ne'
+                          ? `नोट: क्रेताको खाताबाट पछि प्राप्त ${formatCurrency(effectiveSalePayments?.get(editingLog.id)?.settledViaKhata || 0)} रकम इतिहास तालिकामा स्वतः जोडिएको छ।`
+                          : `Note: ${formatCurrency(effectiveSalePayments?.get(editingLog.id)?.settledViaKhata || 0)} received later via Buyer Khata is automatically reflected in the history table.`}
+                      </p>
+                    )}
+                    </div>
                   ) : (
                     <div>
                       <label className="block text-xs font-semibold text-stone-600 mb-1.5">
@@ -841,9 +1094,23 @@ export default function LivestockHistoryModal({
                     </div>
                   )}
 
-                  {editHasLinkedTx &&
-                    ((editingLog.eventType === 'SALE' && editRecNum > 0) ||
-                      (editingLog.eventType !== 'SALE' && editTotalNum > 0)) && (
+                  {editingLog.eventType === 'SALE' && !editHasLinkedTx && (
+                    <label className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editSyncToLedger}
+                        onChange={(e) => setEditSyncToLedger(e.target.checked)}
+                        className="mt-0.5 rounded border-amber-400 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span className="text-xs text-amber-900 font-medium">
+                        {language === 'ne'
+                          ? 'प्राप्त रकम कारोबार/आम्दानी र बाँकी रकम क्रेताको खातामा (लिन बाँकी) जोड्नुहोस्'
+                          : 'Also sync received amount to Transactions/Income & remaining due to Buyer Khata'}
+                      </span>
+                    </label>
+                  )}
+
+                  {editWillShowAccount && (
                       <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl space-y-2">
                         <div className="text-xs font-bold text-stone-700">
                           {editingLog.eventType === 'SALE'

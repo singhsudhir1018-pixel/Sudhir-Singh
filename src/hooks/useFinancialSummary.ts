@@ -157,19 +157,19 @@ export function useFinancialSummary(overrideFarmId?: string): FinancialSummaryDa
 
   parties.forEach((p) => {
     const bal = Number(p.pendingBalance) || 0;
+    const advBal = Number(p.advanceBalance) || 0;
     if (p.type === 'BUYER') {
       if (bal > 0) {
         toReceive += bal;
         buyerCount++;
-      } else if (bal < 0) {
-        toPay += Math.abs(bal);
       }
     } else if (p.type === 'SUPPLIER') {
       if (bal > 0) {
         toPay += bal;
         supplierCount++;
-      } else if (bal < 0) {
-        toReceive += Math.abs(bal);
+      }
+      if (advBal > 0) {
+        toReceive += advBal;
       }
     }
   });
@@ -181,10 +181,10 @@ export function useFinancialSummary(overrideFarmId?: string): FinancialSummaryDa
   // Real-time Total Investment, Paid Income, and Paid Total Expense (exclude unpaid CREDIT transactions from cash/bank)
   const totalInvestment = partners.reduce((sum, p) => sum + (Number(p.investmentAmount) || 0), 0);
   const totalIncome = transactions
-    .filter((t) => t.type === 'INCOME' && t.paymentMethod !== 'CREDIT')
+    .filter((t) => t.type === 'INCOME' && t.paymentMethod !== 'CREDIT' && t.paymentMethod !== 'ADVANCE')
     .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
   const totalExpense = transactions
-    .filter((t) => t.type === 'EXPENSE' && t.paymentMethod !== 'CREDIT')
+    .filter((t) => t.type === 'EXPENSE' && t.paymentMethod !== 'CREDIT' && t.paymentMethod !== 'ADVANCE')
     .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
   // Cash & Bank balance: Total Investment + Paid Income - Paid Total Expense

@@ -3,7 +3,7 @@ import { useAppStore } from '../store';
 import { translations } from '../lib/translations';
 import { 
   TrendingUp, TrendingDown, Wallet, AlertTriangle, ArrowRight, 
-  Map as MapIcon, UserCircle, CheckSquare, Briefcase, Sparkles, Activity, Bird
+  Map as MapIcon, UserCircle, CheckSquare, Briefcase, Activity, Bird
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CashBankBalanceCard from '../components/CashBankBalanceCard';
@@ -36,9 +36,6 @@ export default function Dashboard() {
 
   const [monthlyData, setMonthlyData] = useState<any[]>([]);
 
-  const [aiSummary, setAiSummary] = useState('');
-  const [loadingAi, setLoadingAi] = useState(false);
-
   useEffect(() => {
     if (!farmId) return;
 
@@ -51,13 +48,15 @@ export default function Dashboard() {
       
       snap.forEach(d => {
         const tx = d.data() as Transaction;
-        if (tx.type === 'INCOME') totalInc += tx.amount;
-        if (tx.type === 'EXPENSE') totalExp += tx.amount;
+        if (tx.paymentMethod === 'CREDIT' || tx.paymentMethod === 'ADVANCE') return;
+        const amt = Number(tx.amount) || 0;
+        if (tx.type === 'INCOME') totalInc += amt;
+        if (tx.type === 'EXPENSE') totalExp += amt;
         
         const month = tx.dateBS ? tx.dateBS.split(' ')[1] : 'Unknown';
         if (!monthlyMap[month]) monthlyMap[month] = { name: month, income: 0, expense: 0 };
-        if (tx.type === 'INCOME') monthlyMap[month].income += tx.amount;
-        if (tx.type === 'EXPENSE') monthlyMap[month].expense += tx.amount;
+        if (tx.type === 'INCOME') monthlyMap[month].income += amt;
+        if (tx.type === 'EXPENSE') monthlyMap[month].expense += amt;
       });
       
       const chartData = Object.values(monthlyMap);
@@ -103,7 +102,7 @@ export default function Dashboard() {
     const unsubPartners = onSnapshot(query(collection(db, 'partners'), where('farmId', '==', farmId)), snap => {
       investment = 0;
       snap.forEach(d => {
-        investment += (d.data() as Partner).investmentAmount;
+        investment += Number((d.data() as Partner).investmentAmount) || 0;
       });
       updateMetrics();
     });
@@ -137,28 +136,6 @@ export default function Dashboard() {
     return () => { unsubTxs(); unsubInv(); unsubLeases(); unsubEmp(); unsubTasks(); unsubPartners(); unsubBatches(); };
   }, [farmId]);
 
-  useEffect(() => {
-    const fetchSummary = async () => {
-      setLoadingAi(true);
-      try {
-        const response = await fetch('/api/ai/summary', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ metrics, language }),
-        });
-        const data = await response.json();
-        if (data.summary) {
-          setAiSummary(data.summary);
-        }
-      } catch (err) {
-        console.error('Failed to fetch AI summary', err);
-      } finally {
-        setLoadingAi(false);
-      }
-    };
-    fetchSummary();
-  }, [language, metrics.netProfit]); 
-
   const cardVariants = {
     hidden: { opacity: 0, y: 20 },
     visible: (i: number) => ({
@@ -175,37 +152,6 @@ export default function Dashboard() {
           <p className="text-stone-500 text-sm mt-1">Here's your farm's performance today.</p>
         </div>
       </div>
-
-      <motion.div 
-        initial={{ opacity: 0, scale: 0.98 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.5 }}
-        className="relative overflow-hidden bg-gradient-to-br from-emerald-600 to-teal-800 rounded-3xl p-8 border border-emerald-500/30 shadow-2xl shadow-emerald-900/20 text-white"
-      >
-        <div className="absolute top-0 right-0 -mt-10 -mr-10 w-40 h-40 bg-emerald-400 rounded-full blur-3xl opacity-30 animate-pulse" />
-        <div className="absolute bottom-0 left-0 -mb-10 -ml-10 w-40 h-40 bg-teal-400 rounded-full blur-3xl opacity-20" />
-        
-        <div className="relative z-10">
-          <div className="flex items-center space-x-3 mb-4">
-            <div className="p-2 bg-white/20 rounded-xl backdrop-blur-sm">
-              <Sparkles size={20} className="text-emerald-100" />
-            </div>
-            <h2 className="font-bold text-lg tracking-wide">{t.aiHighlight || 'AI Farm Insights'}</h2>
-          </div>
-          
-          {loadingAi ? (
-            <div className="animate-pulse space-y-3 max-w-2xl">
-              <div className="h-4 bg-white/20 rounded w-3/4"></div>
-              <div className="h-4 bg-white/20 rounded w-full"></div>
-              <div className="h-4 bg-white/20 rounded w-5/6"></div>
-            </div>
-          ) : (
-            <div className="text-emerald-50 text-sm md:text-base leading-relaxed whitespace-pre-wrap max-w-3xl font-medium">
-              {aiSummary || "Generating comprehensive insights based on your recent farm activities and financial data..."}
-            </div>
-          )}
-        </div>
-      </motion.div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {[

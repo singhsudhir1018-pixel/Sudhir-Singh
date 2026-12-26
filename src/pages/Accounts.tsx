@@ -83,8 +83,8 @@ export default function Accounts() {
 
   // Real-time Total Investment, Paid Income, Paid Total Expense, and remaining Cash & Bank
   const totalInvestment = partners.reduce((sum, p) => sum + (Number(p.investmentAmount) || 0), 0);
-  const totalIncome = transactions.filter(t => t.type === 'INCOME' && t.paymentMethod !== 'CREDIT').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-  const totalExpense = transactions.filter(t => t.type === 'EXPENSE' && t.paymentMethod !== 'CREDIT').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  const totalIncome = transactions.filter(t => t.type === 'INCOME' && t.paymentMethod !== 'CREDIT' && t.paymentMethod !== 'ADVANCE').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  const totalExpense = transactions.filter(t => t.type === 'EXPENSE' && t.paymentMethod !== 'CREDIT' && t.paymentMethod !== 'ADVANCE').reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
   const remainingCashBank = totalInvestment + totalIncome - totalExpense;
 
   const totalBank = accounts.filter(a => a.type === 'BANK').reduce((sum, a) => sum + Math.max(0, Number(a.currentBalance) || 0), 0);

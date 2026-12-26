@@ -13,7 +13,14 @@ import { uploadReceiptFile } from '../lib/receiptUpload';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { useFormatters } from '../hooks/useFormatters';
 import { normalizeItemLots, addLotToInventory } from '../lib/inventoryLotHelper';
-import { getTxPartyDelta, deleteTransactionAtomically } from '../lib/firestoreAtomic';
+import {
+  getTxPartyDelta,
+  getTxPartyAdvanceDelta,
+  getSupplierNetDelta,
+  splitSupplierNet,
+  isNonCashPaymentMethod,
+  deleteTransactionAtomically,
+} from '../lib/firestoreAtomic';
 import {
   getPartyOrPartnerInfo as resolvePartyOrPartnerInfo,
   getPartyOrPartnerName,
@@ -260,16 +267,30 @@ export default function Transactions() {
 
     const amt = Number(formData.amount);
     const hasSelectedParty = Boolean(formData.partyId && parties.some(p => p.id === formData.partyId));
-    const partyBalanceEffect: 'ADD_DUE' | 'REDUCE_DUE' | 'NONE' = !hasSelectedParty
+    const selectedPartyObj = hasSelectedParty ? parties.find(p => p.id === formData.partyId) : undefined;
+    const hasPositivePending = (Number(selectedPartyObj?.pendingBalance) || 0) > 0;
+    const existingEditingTx = editingId ? transactions.find(t => t.id === editingId) : undefined;
+    const isEditingSupplierAdvance =
+      existingEditingTx?.partyBalanceEffect === 'SUPPLIER_ADVANCE_ADD' ||
+      existingEditingTx?.partyBalanceEffect === 'SUPPLIER_ADVANCE_SETTLE';
+    const partyBalanceEffect:
+      | 'ADD_DUE'
+      | 'REDUCE_DUE'
+      | 'NONE'
+      | 'SUPPLIER_ADVANCE_ADD'
+      | 'SUPPLIER_ADVANCE_SETTLE' = !hasSelectedParty
       ? 'NONE'
+      : formData.paymentMethod === 'ADVANCE' && selectedPartyObj?.type === 'SUPPLIER'
+      ? 'SUPPLIER_ADVANCE_SETTLE'
+      : isEditingSupplierAdvance && !isNonCashPaymentMethod(formData.paymentMethod) && existingEditingTx?.partyBalanceEffect
+      ? existingEditingTx.partyBalanceEffect
       : formData.paymentMethod === 'CREDIT'
       ? 'ADD_DUE'
-      : applyPartyBalance
+      : applyPartyBalance && (hasPositivePending || selectedPartyObj?.type === 'SUPPLIER' || Boolean(editingId))
       ? 'REDUCE_DUE'
       : 'NONE';
 
     const txDocId = editingId || doc(collection(db, 'transactions')).id;
-    const selectedPartyObj = hasSelectedParty ? parties.find(p => p.id === formData.partyId) : undefined;
     const resolvedNotes =
       formData.notes.trim() ||
       (selectedPartyObj?.balanceReason ? selectedPartyObj.balanceReason : '');
@@ -368,7 +389,7 @@ export default function Transactions() {
           if (oldTxSnap.exists()) {
             oldTx = { id: oldTxSnap.id, ...oldTxSnap.data() } as Transaction & { contributionId?: string };
 
-            if (oldTx.accountId && oldTx.paymentMethod !== 'CREDIT') {
+            if (oldTx.accountId && !isNonCashPaymentMethod(oldTx.paymentMethod)) {
               const oaRef = doc(db, 'bankAccounts', oldTx.accountId);
               oldAccDoc = await transaction.get(oaRef);
             }
@@ -401,7 +422,7 @@ export default function Transactions() {
         let newAccDoc: any = null;
         let newAccRef: any = null;
 
-        if (formData.paymentMethod !== 'CREDIT') {
+        if (!isNonCashPaymentMethod(formData.paymentMethod)) {
           const activeAccounts = accounts.filter(a => a.status !== 'INACTIVE');
           const match =
             (formData.accountId
@@ -470,7 +491,7 @@ export default function Transactions() {
           }
         }
 
-        if (formData.paymentMethod !== 'CREDIT' && !resolvedAccountId) {
+        if (!isNonCashPaymentMethod(formData.paymentMethod) && !resolvedAccountId) {
           newAccRef = doc(collection(db, 'bankAccounts'));
           transaction.set(newAccRef, {
             farmId,
@@ -494,10 +515,10 @@ export default function Transactions() {
           const isOldInflow = oldTx.type === 'INCOME' || oldTx.type === 'CAPITAL_INFLOW';
           const revertAccAmt = isOldInflow ? -oldAmt : oldAmt;
           const isNewInflow = formData.type === 'INCOME' || formData.type === 'CAPITAL_INFLOW';
-          const applyAccAmt = formData.paymentMethod !== 'CREDIT' ? (isNewInflow ? amt : -amt) : 0;
+          const applyAccAmt = !isNonCashPaymentMethod(formData.paymentMethod) ? (isNewInflow ? amt : -amt) : 0;
 
-          const oldAccActive = Boolean(oldTx.accountId && oldTx.paymentMethod !== 'CREDIT' && oldAccDoc && oldAccDoc.exists());
-          const newAccActive = Boolean(resolvedAccountId && formData.paymentMethod !== 'CREDIT' && newAccDoc && newAccDoc.exists());
+          const oldAccActive = Boolean(oldTx.accountId && !isNonCashPaymentMethod(oldTx.paymentMethod) && oldAccDoc && oldAccDoc.exists());
+          const newAccActive = Boolean(resolvedAccountId && !isNonCashPaymentMethod(formData.paymentMethod) && newAccDoc && newAccDoc.exists());
 
           if (oldAccActive && newAccActive && oldTx.accountId === resolvedAccountId) {
             const curBal = Number(oldAccDoc.data().currentBalance) || 0;
@@ -522,17 +543,77 @@ export default function Transactions() {
           const oldPartyActive = Boolean(oldTx.partyId && oldPartyDoc && oldPartyDoc.exists());
           const newPartyActive = Boolean(formData.partyId && newPartyDoc && newPartyDoc.exists());
 
+          const oldAdvDelta = oldTx.type !== 'CAPITAL_INFLOW' ? getTxPartyAdvanceDelta(oldTx) : 0;
+          const newAdvDelta =
+            formData.partyId && formData.type !== 'CAPITAL_INFLOW'
+              ? getTxPartyAdvanceDelta({ amount: amt, partyBalanceEffect })
+              : 0;
+
           if (oldPartyActive && newPartyActive && oldTx.partyId === formData.partyId) {
-            const curPending = Number(oldPartyDoc.data().pendingBalance) || 0;
-            transaction.update(newPartyRef, { pendingBalance: curPending - oldDelta + newDelta });
+            const pd = oldPartyDoc.data();
+            const curPending = Number(pd.pendingBalance) || 0;
+            const curAdvance = Number(pd.advanceBalance) || 0;
+            if (pd.type === 'SUPPLIER') {
+              const oldNetDelta = oldTx.type !== 'CAPITAL_INFLOW' ? getSupplierNetDelta(oldTx) : 0;
+              const newNetDelta =
+                formData.type !== 'CAPITAL_INFLOW'
+                  ? getSupplierNetDelta({ amount: amt, paymentMethod: formData.paymentMethod, partyBalanceEffect })
+                  : 0;
+              const split = splitSupplierNet((curAdvance - curPending) - oldNetDelta + newNetDelta);
+              transaction.update(newPartyRef, {
+                pendingBalance: split.pendingBalance,
+                advanceBalance: split.advanceBalance,
+              });
+            } else {
+              const updates: Record<string, any> = {
+                pendingBalance: Math.max(0, curPending - oldDelta + newDelta),
+              };
+              if (oldAdvDelta !== newAdvDelta) {
+                updates.advanceBalance = Math.max(0, curAdvance - oldAdvDelta + newAdvDelta);
+              }
+              transaction.update(newPartyRef, updates);
+            }
           } else {
             if (oldPartyActive) {
-              const curOldPending = Number(oldPartyDoc.data().pendingBalance) || 0;
-              transaction.update(oldPartyDoc.ref, { pendingBalance: curOldPending - oldDelta });
+              const opd = oldPartyDoc.data();
+              if (opd.type === 'SUPPLIER') {
+                const oldNetDelta = oldTx.type !== 'CAPITAL_INFLOW' ? getSupplierNetDelta(oldTx) : 0;
+                const split = splitSupplierNet(((Number(opd.advanceBalance) || 0) - (Number(opd.pendingBalance) || 0)) - oldNetDelta);
+                transaction.update(oldPartyDoc.ref, {
+                  pendingBalance: split.pendingBalance,
+                  advanceBalance: split.advanceBalance,
+                });
+              } else {
+                const updates: Record<string, any> = {
+                  pendingBalance: Math.max(0, (Number(opd.pendingBalance) || 0) - oldDelta),
+                };
+                if (oldAdvDelta !== 0) {
+                  updates.advanceBalance = Math.max(0, (Number(opd.advanceBalance) || 0) - oldAdvDelta);
+                }
+                transaction.update(oldPartyDoc.ref, updates);
+              }
             }
             if (newPartyActive) {
-              const curNewPending = Number(newPartyDoc.data().pendingBalance) || 0;
-              transaction.update(newPartyRef, { pendingBalance: curNewPending + newDelta });
+              const npd = newPartyDoc.data();
+              if (npd.type === 'SUPPLIER') {
+                const newNetDelta =
+                  formData.type !== 'CAPITAL_INFLOW'
+                    ? getSupplierNetDelta({ amount: amt, paymentMethod: formData.paymentMethod, partyBalanceEffect })
+                    : 0;
+                const split = splitSupplierNet(((Number(npd.advanceBalance) || 0) - (Number(npd.pendingBalance) || 0)) + newNetDelta);
+                transaction.update(newPartyRef, {
+                  pendingBalance: split.pendingBalance,
+                  advanceBalance: split.advanceBalance,
+                });
+              } else {
+                const updates: Record<string, any> = {
+                  pendingBalance: Math.max(0, (Number(npd.pendingBalance) || 0) + newDelta),
+                };
+                if (newAdvDelta !== 0) {
+                  updates.advanceBalance = Math.max(0, (Number(npd.advanceBalance) || 0) + newAdvDelta);
+                }
+                transaction.update(newPartyRef, updates);
+              }
             }
           }
 
@@ -608,7 +689,7 @@ export default function Transactions() {
           const newTxRef = doc(db, 'transactions', txDocId);
           transaction.set(newTxRef, payload);
 
-          if (resolvedAccountId && formData.paymentMethod !== 'CREDIT' && newAccDoc && newAccDoc.exists()) {
+          if (resolvedAccountId && !isNonCashPaymentMethod(formData.paymentMethod) && newAccDoc && newAccDoc.exists()) {
             const isNewInflow = formData.type === 'INCOME' || formData.type === 'CAPITAL_INFLOW';
             const applyAmt = isNewInflow ? amt : -amt;
             const curBal = Number(newAccDoc.data().currentBalance) || 0;
@@ -616,9 +697,20 @@ export default function Transactions() {
           }
 
           if (formData.partyId && formData.type !== 'CAPITAL_INFLOW' && newPartyDoc && newPartyDoc.exists()) {
-            const curPending = Number(newPartyDoc.data().pendingBalance) || 0;
-            const newDelta = getTxPartyDelta({ amount: amt, paymentMethod: formData.paymentMethod, partyBalanceEffect });
-            transaction.update(newPartyRef, { pendingBalance: curPending + newDelta });
+            const npd = newPartyDoc.data();
+            if (npd.type === 'SUPPLIER') {
+              const curNet = (Number(npd.advanceBalance) || 0) - (Number(npd.pendingBalance) || 0);
+              const newNetDelta = getSupplierNetDelta({ amount: amt, paymentMethod: formData.paymentMethod, partyBalanceEffect });
+              const split = splitSupplierNet(curNet + newNetDelta);
+              transaction.update(newPartyRef, {
+                pendingBalance: split.pendingBalance,
+                advanceBalance: split.advanceBalance,
+              });
+            } else {
+              const curPending = Number(npd.pendingBalance) || 0;
+              const newDelta = getTxPartyDelta({ amount: amt, paymentMethod: formData.paymentMethod, partyBalanceEffect });
+              transaction.update(newPartyRef, { pendingBalance: Math.max(0, curPending + newDelta) });
+            }
           }
 
           if (formData.batchId && newBatchDoc && newBatchDoc.exists()) {

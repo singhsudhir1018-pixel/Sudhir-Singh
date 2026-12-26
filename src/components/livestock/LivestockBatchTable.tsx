@@ -16,6 +16,7 @@ interface LivestockBatchTableProps {
   getBatchFinancials: (b: Batch) => {
     totalExpense: number;
     totalIncome: number;
+    creditIncome?: number;
     netProfit: number;
   };
   formatDate: (dateBS: string) => string;
@@ -184,6 +185,11 @@ export default function LivestockBatchTable({
                       <div className="text-xs text-emerald-700 font-semibold">
                         {language === 'ne' ? 'आम्दानी' : 'Inc'}: {formatCurrency(fin.totalIncome)}
                       </div>
+                      {(fin.creditIncome || 0) > 0 && (
+                        <div className="text-[10px] text-rose-600 font-semibold">
+                          {language === 'ne' ? 'बाँकी' : 'Due'}: {formatCurrency(fin.creditIncome || 0)}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1">

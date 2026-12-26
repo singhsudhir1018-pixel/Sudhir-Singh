@@ -354,7 +354,7 @@ export default function TransactionFormModal({
                       >
                         {parties.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.name} (
+                            {p.partyCode ? `[${p.partyCode}] ` : ''}{p.name} (
                             {p.type === 'BUYER'
                               ? language === 'ne'
                                 ? 'क्रेता'
@@ -589,23 +589,27 @@ export default function TransactionFormModal({
                         )}
                       </div>
                     )}
-                    <label className="flex items-center space-x-2 cursor-pointer text-stone-700">
-                      <input
-                        type="checkbox"
-                        checked={applyPartyBalance}
-                        onChange={(e) => setApplyPartyBalance(e.target.checked)}
-                        className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
-                      />
-                      <span>
-                        {pBal > 0
-                          ? language === 'ne'
+                    {pBal > 0 ? (
+                      <label className="flex items-center space-x-2 cursor-pointer text-stone-700">
+                        <input
+                          type="checkbox"
+                          checked={applyPartyBalance}
+                          onChange={(e) => setApplyPartyBalance(e.target.checked)}
+                          className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
+                        />
+                        <span>
+                          {language === 'ne'
                             ? 'यो रकमबाट पार्टीको बाँकी खाता हिसाब (तिर्न/लिन बाँकी) घटाउनुहोस्'
-                            : 'Deduct this payment from party pending Khata balance'
-                          : language === 'ne'
-                          ? 'पार्टीको खातामा अग्रिम भुक्तानी / एडभान्स रूपमा घटाउनुहोस्'
-                          : 'Record as Advance in party Khata balance'}
-                      </span>
-                    </label>
+                            : 'Deduct this payment from party pending Khata balance'}
+                        </span>
+                      </label>
+                    ) : (
+                      <p className="text-[11px] text-emerald-800">
+                        {language === 'ne'
+                          ? 'हाल बाँकी रकम छैन (हिसाब चुक्ता छ)। यो रकम सीधै कारोबार, खाता र आम्दानी/खर्चमा जोडिनेछ।'
+                          : 'No pending balance (account is settled). This payment will be recorded directly in transactions and cash/bank.'}
+                      </p>
+                    )}
                   </div>
                 );
               })()}

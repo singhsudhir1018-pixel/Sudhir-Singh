@@ -11,6 +11,8 @@ interface NepaliDatePickerProps {
   className?: string;
   placeholder?: string;
   allowEmpty?: boolean;
+  minYear?: number;
+  maxYear?: number;
 }
 
 const MONTHS_EN = ['Baisakh', 'Jestha', 'Asaar', 'Shrawan', 'Bhadra', 'Ashwin', 'Kartik', 'Mangsir', 'Poush', 'Magh', 'Falgun', 'Chaitra'];
@@ -45,6 +47,8 @@ export default function NepaliDatePicker({
   className = '',
   placeholder = '',
   allowEmpty = false,
+  minYear,
+  maxYear,
 }: NepaliDatePickerProps) {
   const { language } = useAppStore();
   const { formatDate } = useFormatters();
@@ -180,7 +184,12 @@ export default function NepaliDatePicker({
   const weekDayNames = language === 'ne' ? WEEKDAYS_NE : WEEKDAYS;
 
   const currentYear = new NepaliDate().getYear();
-  const yearOptions = Array.from({ length: 21 }, (_, i) => currentYear - 10 + i);
+  const startYear = minYear ?? currentYear - 10;
+  const endYear = maxYear ?? currentYear + 10;
+  const yearOptions = Array.from(
+    { length: Math.max(1, endYear - startYear + 1) },
+    (_, i) => startYear + i
+  );
 
   const calendarCard = (
     <div

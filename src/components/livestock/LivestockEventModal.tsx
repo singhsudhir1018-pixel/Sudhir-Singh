@@ -36,7 +36,11 @@ interface LivestockEventModalProps {
     accountNumber?: string;
   }) => Promise<{ id: string; name: string; type: 'CASH' | 'BANK' | 'WALLET' } | null>;
   onClose: () => void;
-  onSave: (e: React.FormEvent | null, saveMode?: 'SAVE_ONLY' | 'SAVE_AND_TX') => void;
+  onSave: (
+    e: React.FormEvent | null,
+    saveMode?: 'SAVE_ONLY' | 'SAVE_AND_TX',
+    pendingNewBuyer?: { name: string; phone: string; address: string } | null
+  ) => void;
   language: 'en' | 'ne';
   t: any;
 }
@@ -66,6 +70,7 @@ export default function LivestockEventModal({
   const [isCreatingBuyer, setIsCreatingBuyer] = useState(false);
   const [buyerAddError, setBuyerAddError] = useState<string | null>(null);
   const [receivedManuallyEdited, setReceivedManuallyEdited] = useState(false);
+  const [recentlyAddedBuyer, setRecentlyAddedBuyer] = useState<{ id: string; name: string; phone?: string } | null>(null);
 
   const [isAddingAccount, setIsAddingAccount] = useState(false);
   const [newAccName, setNewAccName] = useState('');
@@ -80,6 +85,7 @@ export default function LivestockEventModal({
     setNewBuyerPhone('');
     setNewBuyerAddress('');
     setBuyerAddError(null);
+    setRecentlyAddedBuyer(null);
     setReceivedManuallyEdited(false);
     setIsAddingAccount(false);
     setNewAccName('');
@@ -111,6 +117,7 @@ export default function LivestockEventModal({
         address: newBuyerAddress.trim(),
       });
       if (created) {
+        setRecentlyAddedBuyer({ id: created.id, name: created.name, phone: newBuyerPhone.trim() });
         setEventForm((prev) => ({
           ...prev,
           partyId: created.id,
@@ -127,6 +134,29 @@ export default function LivestockEventModal({
       setIsCreatingBuyer(false);
     }
   };
+
+  const pendingNewBuyer =
+    eventType === 'SALE' && isAddingBuyer && newBuyerName.trim()
+      ? {
+          name: newBuyerName.trim(),
+          phone: newBuyerPhone.trim(),
+          address: newBuyerAddress.trim(),
+        }
+      : null;
+
+  const hasBuyerSelectedOrPending = Boolean(eventForm.partyId || pendingNewBuyer);
+
+  const buyerOptions =
+    recentlyAddedBuyer && !buyers.some((b) => b.id === recentlyAddedBuyer.id)
+      ? [
+          {
+            id: recentlyAddedBuyer.id,
+            name: recentlyAddedBuyer.name,
+            phone: recentlyAddedBuyer.phone || '',
+          } as Party,
+          ...buyers,
+        ]
+      : buyers;
 
   const handleCreateAccount = async () => {
     if (!onQuickAddAccount) return;
@@ -195,9 +225,9 @@ export default function LivestockEventModal({
         <form
           onSubmit={(e) => {
             if (eventType === 'SALE' && totalAmt > 0) {
-              onSave(e, 'SAVE_AND_TX');
+              onSave(e, 'SAVE_AND_TX', pendingNewBuyer);
             } else {
-              onSave(e, 'SAVE_ONLY');
+              onSave(e, 'SAVE_ONLY', pendingNewBuyer);
             }
           }}
           className="p-5 space-y-4"
@@ -311,25 +341,41 @@ export default function LivestockEventModal({
                 <select
                   value={eventForm.partyId}
                   onChange={(e) => {
-                    const list = eventType === 'SALE' ? buyers : suppliers;
+                    const list = eventType === 'SALE' ? buyerOptions : suppliers;
                     const found = list.find((p) => p.id === e.target.value);
                     setEventForm({
                       ...eventForm,
                       partyId: e.target.value,
                       partyName: found ? found.name : '',
                     });
+                    if (e.target.value) {
+                      setIsAddingBuyer(false);
+                      setNewBuyerName('');
+                      setNewBuyerPhone('');
+                      setNewBuyerAddress('');
+                    }
                   }}
                   className="w-full px-3 py-2.5 border border-stone-200 rounded-xl text-sm bg-white"
                 >
                   <option value="">
                     {language === 'ne' ? '-- क्रेता / पार्टी छान्नुहोस् --' : '-- Select Party (Optional) --'}
                   </option>
-                  {(eventType === 'SALE' ? buyers : suppliers).map((p) => (
+                  {(eventType === 'SALE' ? buyerOptions : suppliers).map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name}{p.phone ? ` (${p.phone})` : ''}
+                      {p.partyCode ? `[${p.partyCode}] ` : ''}{p.name}{p.phone ? ` (${p.phone})` : ''}
                     </option>
                   ))}
                 </select>
+                {eventType === 'SALE' && eventForm.partyId && (
+                  <p className="mt-1.5 text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
+                    <Check size={12} />
+                    <span>
+                      {language === 'ne'
+                        ? `छानिएको क्रेता: ${eventForm.partyName || buyerOptions.find((b) => b.id === eventForm.partyId)?.name || ''}`
+                        : `Selected Buyer: ${eventForm.partyName || buyerOptions.find((b) => b.id === eventForm.partyId)?.name || ''}`}
+                    </span>
+                  </p>
+                )}
 
                 {/* Inline Quick Add Buyer Card */}
                 {eventType === 'SALE' && isAddingBuyer && (
@@ -392,6 +438,13 @@ export default function LivestockEventModal({
                         </button>
                       </div>
                     </div>
+                    {newBuyerName.trim() && (
+                      <p className="text-[11px] text-indigo-800 bg-indigo-100/70 px-2.5 py-1.5 rounded-lg font-medium">
+                        {language === 'ne'
+                          ? `✓ "${newBuyerName.trim()}" लाई "थप्नुहोस्" नथिचे पनि बिक्री सेभ गर्दा स्वतः क्रेता/ग्राहक सूची र बिक्री विवरणमा थपिनेछ।`
+                          : `✓ "${newBuyerName.trim()}" will be added automatically to Buyers & sale details when you save.`}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -473,7 +526,7 @@ export default function LivestockEventModal({
               )}
 
               {/* Payment Account + Due Notice */}
-              {(showPaymentSection || (totalAmt > 0 && remainingAmt > 0) || (totalAmt > 0 && eventForm.partyId)) && (
+              {(showPaymentSection || (totalAmt > 0 && remainingAmt > 0) || (totalAmt > 0 && hasBuyerSelectedOrPending)) && (
                 <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl space-y-2.5">
                   {showPaymentSection && (
                     <div className="space-y-2.5">
@@ -646,22 +699,39 @@ export default function LivestockEventModal({
                   {eventType === 'SALE' && remainingAmt > 0 && (
                     <div
                       className={`text-xs p-2.5 rounded-lg border ${
-                        eventForm.partyId
+                        hasBuyerSelectedOrPending
                           ? 'bg-amber-50 border-amber-200 text-amber-800'
                           : 'bg-rose-50 border-rose-200 text-rose-700'
                       }`}
                     >
-                      {eventForm.partyId
+                      {hasBuyerSelectedOrPending
                         ? language === 'ne'
-                          ? `बाँकी रकम Rs. ${remainingAmt.toLocaleString()} क्रेताको खाता (लिन बाँकी / उधारो) मा थपिनेछ।`
-                          : `Remaining Rs. ${remainingAmt.toLocaleString()} will be added to the selected Buyer's Khata due.`
+                          ? `बाँकी रकम Rs. ${remainingAmt.toLocaleString()} क्रेता${pendingNewBuyer ? ` "${pendingNewBuyer.name}"` : ''} को खाता (लिन बाँकी / उधारो) मा थपिनेछ।`
+                          : `Remaining Rs. ${remainingAmt.toLocaleString()} will be added to Buyer${pendingNewBuyer ? ` "${pendingNewBuyer.name}"` : ''}'s Khata due.`
                         : language === 'ne'
                         ? 'बाँकी रकम (उधारो) भएकोले कृपया माथिबाट क्रेता/ग्राहक छान्नुहोस् वा नयाँ थप्नुहोस्।'
                         : 'Please select or add a Buyer above to track the remaining due balance.'}
                     </div>
                   )}
 
-                  {eventForm.partyId && (
+                  {hasBuyerSelectedOrPending && eventType === 'SALE' && remainingAmt > 0 && (
+                    <label className="flex items-start gap-2 pt-2 border-t border-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={eventForm.addCreditDueToParty}
+                        onChange={(e) =>
+                          setEventForm({ ...eventForm, addCreditDueToParty: e.target.checked })
+                        }
+                        className="mt-0.5 rounded border-stone-400 text-amber-600 focus:ring-amber-500"
+                      />
+                      <span className="text-xs text-stone-700 font-medium">
+                        {language === 'ne'
+                          ? `बाँकी रकम (Rs. ${remainingAmt.toLocaleString()}) क्रेताको खातामा (लिन बाँकी / उधारो) अनिवार्य जोड्नुहोस्`
+                          : `Always add remaining balance (Rs. ${remainingAmt.toLocaleString()}) to Buyer Khata due`}
+                      </span>
+                    </label>
+                  )}
+                  {hasBuyerSelectedOrPending && eventType === 'ADDITION' && (
                     <label className="flex items-start gap-2 pt-2 border-t border-stone-200 cursor-pointer">
                       <input
                         type="checkbox"
@@ -717,25 +787,30 @@ export default function LivestockEventModal({
                 <button
                   type="button"
                   disabled={isSavingEvent}
-                  onClick={() => onSave(null, 'SAVE_ONLY')}
-                  className="px-4 py-2.5 rounded-xl border border-stone-300 text-stone-700 bg-white hover:bg-stone-50 font-semibold text-sm disabled:opacity-50"
+                  onClick={() => onSave(null, 'SAVE_ONLY', pendingNewBuyer)}
+                  className="px-3.5 py-2.5 rounded-xl border border-stone-300 text-stone-600 bg-white hover:bg-stone-50 font-medium text-xs sm:text-sm disabled:opacity-50"
+                  title={
+                    language === 'ne'
+                      ? 'प्राप्त रकम कारोबार/आम्दानीमा नजोडी बिक्री इतिहासमा मात्र सेभ हुन्छ'
+                      : 'Saves only to history without adding received cash to Transactions/Income'
+                  }
                 >
                   {isSavingEvent
                     ? t.saving || 'Saving...'
                     : language === 'ne'
-                    ? 'सेभ मात्र गर्नुहोस्'
-                    : 'Save Only'}
+                    ? 'रेकर्ड मात्र (Transaction नबनाई)'
+                    : 'Log Only (No Transaction)'}
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingEvent || totalAmt <= 0}
-                  className="px-4 py-2.5 rounded-xl text-white font-semibold text-sm disabled:opacity-50 bg-indigo-600 hover:bg-indigo-700"
+                  className="px-4 py-2.5 rounded-xl text-white font-semibold text-xs sm:text-sm disabled:opacity-50 bg-indigo-600 hover:bg-indigo-700 shadow-xs"
                 >
                   {isSavingEvent
                     ? t.saving || 'Saving...'
                     : language === 'ne'
-                    ? 'बिक्री सेभ गरी खातामा जम्मा गर्नुहोस्'
-                    : 'Save & Deposit to Account'}
+                    ? 'बिक्री सेभ गरी खाता/कारोबारमा जोड्नुहोस्'
+                    : 'Save Sale & Record to Account'}
                 </button>
               </>
             ) : (

@@ -16,6 +16,8 @@ import {
 } from 'firebase/firestore';
 import NepaliDate from 'nepali-datetime';
 import { useFormatters } from '../hooks/useFormatters';
+import { getTxPartyDelta } from '../lib/firestoreAtomic';
+import { generateNextPartyCode } from '../lib/partyCodeHelper';
 import {
   Bird,
   Fish,
@@ -33,6 +35,8 @@ import {
   getSpeciesMeta,
   getAliveCount,
   getBatchFinancials,
+  computeSalePaymentReconciliation,
+  findMatchingTransactionForSaleLog,
 } from '../components/livestock/livestockUtils';
 import LivestockBatchTable from '../components/livestock/LivestockBatchTable';
 import LivestockBatchModal, { LivestockBatchFormState } from '../components/livestock/LivestockBatchModal';
@@ -189,7 +193,13 @@ export default function LivestockBatches() {
     return b.supplierName || (language === 'ne' ? 'उल्लेख नभएको' : 'Not specified');
   };
 
-  const computeBatchFinancials = (b: Batch) => getBatchFinancials(b, transactions);
+  const saleReconciliation = useMemo(
+    () => computeSalePaymentReconciliation(logs, transactions, parties),
+    [logs, transactions, parties]
+  );
+
+  const computeBatchFinancials = (b: Batch) =>
+    getBatchFinancials(b, transactions, saleReconciliation, logs);
 
   // Global KPI summaries
   const summaryStats = useMemo(() => {
@@ -216,7 +226,7 @@ export default function LivestockBatches() {
       totalPurchasedAndAdded += (Number(b.initialCount) || 0) + (Number(b.addedCount) || 0);
       totalDead += Number(b.deadCount) || 0;
       totalSold += Number(b.soldCount) || 0;
-      totalSaleIncome += getBatchFinancials(b, transactions).totalIncome;
+      totalSaleIncome += getBatchFinancials(b, transactions, saleReconciliation, logs).totalIncome;
     });
 
     const overallMortalityPct =
@@ -231,7 +241,7 @@ export default function LivestockBatches() {
       overallMortalityPct,
       aliveBySpecies,
     };
-  }, [batches, transactions]);
+  }, [batches, transactions, saleReconciliation, logs]);
 
   const filteredBatches = useMemo(() => {
     return batches.filter((b) => {
@@ -505,20 +515,31 @@ export default function LivestockBatches() {
   // Quick-add Buyer directly from the Sale modal
   const handleQuickAddBuyer = async (data: { name: string; phone: string; address: string }) => {
     if (!farmId) return null;
-    const docRef = await addDoc(collection(db, 'parties'), {
+    const trimmedName = data.name.trim();
+    const trimmedPhone = data.phone.trim();
+    const trimmedAddress = data.address.trim();
+    const now = Date.now();
+    const dateBS = new NepaliDate().format('YYYY MMMM DD');
+    const payload = {
       farmId,
-      name: data.name,
-      type: 'BUYER',
-      phone: data.phone,
-      address: data.address,
+      partyCode: generateNextPartyCode(parties, 'BUYER'),
+      name: trimmedName,
+      type: 'BUYER' as const,
+      phone: trimmedPhone,
+      address: trimmedAddress,
       pendingBalance: 0,
-      balanceCategory: '',
+      balanceCategory: 'Livestock Sale',
       balanceSubCategory: '',
       balanceReason: '',
       initialBalance: 0,
-      initialBalanceDateBS: new NepaliDate().format('YYYY MMMM DD'),
-    });
-    return { id: docRef.id, name: data.name };
+      initialBalanceDateBS: dateBS,
+      createdAt: now,
+    };
+    const docRef = await addDoc(collection(db, 'parties'), payload);
+    setParties((prev) =>
+      prev.some((p) => p.id === docRef.id) ? prev : [{ id: docRef.id, ...payload } as Party, ...prev]
+    );
+    return { id: docRef.id, name: trimmedName };
   };
 
   // Quick-add Cash/Bank/Wallet Account directly from Sale / Event modal
@@ -557,13 +578,17 @@ export default function LivestockBatches() {
       receivedAmount: '',
       paymentMethod: 'CASH',
       accountId: defaultCashAcc?.id || '',
-      addCreditDueToParty: false,
+      addCreditDueToParty: type === 'SALE',
       notes: '',
     });
     setEventError(null);
   };
 
-  const handleSaveEvent = async (e: React.FormEvent | null, saveMode: 'SAVE_ONLY' | 'SAVE_AND_TX' = 'SAVE_ONLY') => {
+  const handleSaveEvent = async (
+    e: React.FormEvent | null,
+    saveMode: 'SAVE_ONLY' | 'SAVE_AND_TX' = 'SAVE_ONLY',
+    pendingNewBuyer?: { name: string; phone: string; address: string } | null
+  ) => {
     if (e) e.preventDefault();
     if (!farmId || !eventTargetBatch || isSavingEvent) return;
 
@@ -608,7 +633,11 @@ export default function LivestockBatches() {
       return;
     }
 
-    if (eventType === 'SALE' && saveMode === 'SAVE_AND_TX' && remainingAmount > 0 && !eventForm.partyId) {
+    const willCreateInlineBuyer =
+      eventType === 'SALE' && !eventForm.partyId && Boolean(pendingNewBuyer?.name?.trim());
+    const hasEffectiveParty = Boolean(eventForm.partyId || willCreateInlineBuyer);
+
+    if (eventType === 'SALE' && saveMode === 'SAVE_AND_TX' && remainingAmount > 0 && !hasEffectiveParty) {
       setEventError(
         language === 'ne'
           ? 'बाँकी रकम (उधारो) भएकोले कृपया क्रेता/ग्राहक छान्नुहोस् वा नयाँ थप्नुहोस्।'
@@ -618,7 +647,11 @@ export default function LivestockBatches() {
     }
 
     const selectedParty = parties.find((p) => p.id === eventForm.partyId);
-    const resolvedPartyName = selectedParty ? selectedParty.name : eventForm.partyName.trim();
+    const initialResolvedPartyName = selectedParty
+      ? selectedParty.name
+      : willCreateInlineBuyer
+      ? pendingNewBuyer!.name.trim()
+      : eventForm.partyName.trim();
 
     setIsSavingEvent(true);
     setEventError(null);
@@ -649,14 +682,14 @@ export default function LivestockBatches() {
         const needAccount =
           shouldRecordTx && (eventType === 'ADDITION' || (eventType === 'SALE' && receivedAmount > 0));
         const creditTxDue =
-          eventType === 'SALE' && shouldRecordTx && remainingAmount > 0 && Boolean(eventForm.partyId)
+          eventType === 'SALE' && shouldRecordTx && remainingAmount > 0 && hasEffectiveParty
             ? remainingAmount
             : 0;
 
         const creditOnlyDue =
           saveMode === 'SAVE_ONLY' &&
           eventForm.addCreditDueToParty &&
-          Boolean(eventForm.partyId) &&
+          hasEffectiveParty &&
           amount > 0
             ? eventType === 'SALE'
               ? remainingAmount > 0
@@ -691,12 +724,37 @@ export default function LivestockBatches() {
 
         let partyRef: any = null;
         let partyDoc: any = null;
-        if (shouldUpdatePartyDue && eventForm.partyId) {
+        let effectivePartyId = eventForm.partyId || '';
+        const effectivePartyName = initialResolvedPartyName;
+        if (shouldUpdatePartyDue && !willCreateInlineBuyer && eventForm.partyId) {
           partyRef = doc(db, 'parties', eventForm.partyId);
           partyDoc = await transaction.get(partyRef);
         }
 
-        // Write batch update
+        // Write phase
+        const spLabel = getSpeciesMeta(SPECIES_LIST, currentBatch.species).labelEn;
+
+        if (willCreateInlineBuyer && pendingNewBuyer) {
+          const newBuyerRef = doc(collection(db, 'parties'));
+          effectivePartyId = newBuyerRef.id;
+          const initialDue = creditTxDue > 0 ? creditTxDue : creditOnlyDue > 0 ? creditOnlyDue : 0;
+          transaction.set(newBuyerRef, {
+            farmId,
+            partyCode: generateNextPartyCode(parties, 'BUYER'),
+            name: pendingNewBuyer.name.trim(),
+            type: 'BUYER',
+            phone: pendingNewBuyer.phone.trim(),
+            address: pendingNewBuyer.address.trim(),
+            pendingBalance: initialDue,
+            balanceCategory: 'Livestock Sale',
+            balanceSubCategory: spLabel,
+            balanceReason: '',
+            initialBalance: 0,
+            initialBalanceDateBS: eventForm.dateBS,
+            createdAt: Date.now(),
+          });
+        }
+
         const updatePayload: Record<string, any> = {};
         if (eventType === 'MORTALITY') {
           updatePayload.deadCount = (Number(currentBatch.deadCount) || 0) + qty;
@@ -710,8 +768,8 @@ export default function LivestockBatches() {
           }
         } else if (eventType === 'SALE') {
           updatePayload.soldCount = (Number(currentBatch.soldCount) || 0) + qty;
-          if (amount > 0) {
-            updatePayload.totalIncome = (Number(currentBatch.totalIncome) || 0) + amount;
+          if (receivedAmount > 0) {
+            updatePayload.totalIncome = (Number(currentBatch.totalIncome) || 0) + receivedAmount;
           }
         }
 
@@ -719,7 +777,7 @@ export default function LivestockBatches() {
 
         let txId = '';
         let creditTxId = '';
-        const spLabel = getSpeciesMeta(SPECIES_LIST, currentBatch.species).labelEn;
+        const partyTag = effectivePartyName ? ` (${effectivePartyName})` : '';
 
         if (needAccount) {
           const txRef = doc(collection(db, 'transactions'));
@@ -754,13 +812,13 @@ export default function LivestockBatches() {
             amount: cashAmt,
             category: isIncome ? 'Livestock Sale' : 'Livestock Purchase',
             subCategory: spLabel,
-            partyId: eventForm.partyId || '',
+            partyId: effectivePartyId,
             batchId: eventTargetBatch.id,
             accountId: resolvedAccountId,
             paymentMethod: eventForm.paymentMethod,
             partyBalanceEffect: 'NONE',
             dateBS: eventForm.dateBS,
-            notes: `${isIncome ? 'Sale' : 'Added Stock'}: ${currentBatch.batchName} (${qty} pcs)${
+            notes: `${isIncome ? 'Sale' : 'Added Stock'}${partyTag}: ${currentBatch.batchName} (${qty} pcs)${
               isIncome && remainingAmount > 0 ? ` [Paid: Rs. ${receivedAmount}, Due: Rs. ${remainingAmount}]` : ''
             }${eventForm.notes.trim() ? ` - ${eventForm.notes.trim()}` : ''}`,
             createdAt: Date.now(),
@@ -768,14 +826,16 @@ export default function LivestockBatches() {
           });
         }
 
-        if (creditTxDue > 0 && partyDoc && partyDoc.exists()) {
-          const curPending = Number(partyDoc.data().pendingBalance) || 0;
-          transaction.update(partyRef, {
-            pendingBalance: curPending + creditTxDue,
-            ...(!partyDoc.data().balanceCategory
-              ? { balanceCategory: 'Livestock Sale', balanceSubCategory: spLabel }
-              : {}),
-          });
+        if (creditTxDue > 0 && effectivePartyId) {
+          if (!willCreateInlineBuyer && partyDoc && partyDoc.exists()) {
+            const curPending = Number(partyDoc.data().pendingBalance) || 0;
+            transaction.update(partyRef, {
+              pendingBalance: curPending + creditTxDue,
+              ...(!partyDoc.data().balanceCategory
+                ? { balanceCategory: 'Livestock Sale', balanceSubCategory: spLabel }
+                : {}),
+            });
+          }
 
           const creditTxRef = doc(collection(db, 'transactions'));
           if (!txId) {
@@ -790,19 +850,19 @@ export default function LivestockBatches() {
             amount: creditTxDue,
             category: 'Livestock Sale',
             subCategory: spLabel,
-            partyId: eventForm.partyId,
+            partyId: effectivePartyId,
             batchId: eventTargetBatch.id,
             accountId: null,
             paymentMethod: 'CREDIT',
             partyBalanceEffect: 'ADD_DUE',
             dateBS: eventForm.dateBS,
-            notes: `Sale (Credit Due): ${currentBatch.batchName} (${qty} pcs)${
+            notes: `Sale (Credit Due)${partyTag}: ${currentBatch.batchName} (${qty} pcs)${
               eventForm.notes.trim() ? ` - ${eventForm.notes.trim()}` : ''
             }`,
             createdAt: Date.now() + 1,
             createdBy: 'user',
           });
-        } else if (creditOnlyDue > 0 && partyDoc && partyDoc.exists()) {
+        } else if (creditOnlyDue > 0 && !willCreateInlineBuyer && partyDoc && partyDoc.exists()) {
           const curPending = Number(partyDoc.data().pendingBalance) || 0;
           transaction.update(partyRef, {
             pendingBalance: curPending + creditOnlyDue,
@@ -824,8 +884,8 @@ export default function LivestockBatches() {
           eventType,
           quantity: qty,
           dateBS: eventForm.dateBS,
-          partyId: eventForm.partyId || '',
-          partyName: resolvedPartyName,
+          partyId: effectivePartyId,
+          partyName: effectivePartyName,
           amount,
           ...(eventType === 'SALE'
             ? {
@@ -839,7 +899,7 @@ export default function LivestockBatches() {
           transactionId: txId,
           ...(creditTxId ? { creditTransactionId: creditTxId } : {}),
           ...(creditOnlyDue > 0
-            ? { creditOnlyPartyId: eventForm.partyId, creditOnlyAmount: creditOnlyDue }
+            ? { creditOnlyPartyId: effectivePartyId, creditOnlyAmount: creditOnlyDue }
             : {}),
           createdAt: Date.now(),
         });
@@ -881,7 +941,7 @@ export default function LivestockBatches() {
             if (txData.accountId && txData.paymentMethod !== 'CREDIT') {
               accSnap = await transaction.get(doc(db, 'bankAccounts', txData.accountId));
             }
-            if (txData.partyId && txData.partyBalanceEffect === 'ADD_DUE') {
+            if (txData.partyId && getTxPartyDelta(txData) !== 0) {
               partySnap = await transaction.get(doc(db, 'parties', txData.partyId));
             }
           }
@@ -889,10 +949,15 @@ export default function LivestockBatches() {
         }
 
         let creditOnlyPartySnap: any = null;
-        const creditOnlyPartyId = (log as any).creditOnlyPartyId;
-        const creditOnlyAmount =
-          Number((log as any).creditOnlyAmount) ||
-          (log.remainingAmount && log.remainingAmount > 0 ? Number(log.remainingAmount) : Number(log.amount) || 0);
+        const creditOnlyPartyId = ((log as any).creditOnlyPartyId as string | undefined) || '';
+        const rawCreditOnlyAmount = (log as any).creditOnlyAmount;
+        const creditOnlyAmount = !creditOnlyPartyId
+          ? 0
+          : rawCreditOnlyAmount !== undefined
+          ? Math.max(0, Number(rawCreditOnlyAmount) || 0)
+          : log.remainingAmount && log.remainingAmount > 0
+          ? Number(log.remainingAmount) || 0
+          : Number(log.amount) || 0;
         if (creditOnlyPartyId && creditOnlyAmount > 0) {
           creditOnlyPartySnap = await transaction.get(doc(db, 'parties', creditOnlyPartyId));
         }
@@ -901,6 +966,14 @@ export default function LivestockBatches() {
           const bd = batchSnap.data() as Batch;
           const updates: Record<string, any> = {};
           const logAmt = Number(log.amount) || 0;
+          const oldReceived =
+            log.eventType === 'SALE'
+              ? log.receivedAmount !== undefined
+                ? Math.max(0, Number(log.receivedAmount) || 0)
+                : log.remainingAmount !== undefined
+                ? Math.max(0, logAmt - (Number(log.remainingAmount) || 0))
+                : logAmt
+              : logAmt;
           if (log.eventType === 'MORTALITY') {
             updates.deadCount = Math.max(0, (Number(bd.deadCount) || 0) - log.quantity);
           } else if (log.eventType === 'ADDITION') {
@@ -913,8 +986,8 @@ export default function LivestockBatches() {
             }
           } else if (log.eventType === 'SALE') {
             updates.soldCount = Math.max(0, (Number(bd.soldCount) || 0) - log.quantity);
-            if (logAmt > 0) {
-              updates.totalIncome = Math.max(0, (Number(bd.totalIncome) || 0) - logAmt);
+            if (oldReceived > 0) {
+              updates.totalIncome = Math.max(0, (Number(bd.totalIncome) || 0) - oldReceived);
             }
           }
           transaction.update(batchRef, updates);
@@ -932,15 +1005,18 @@ export default function LivestockBatches() {
               });
             }
             if (partySnap && partySnap.exists()) {
-              transaction.update(partySnap.ref, {
-                pendingBalance: (Number(partySnap.data().pendingBalance) || 0) - txAmt,
-              });
+              const delta = getTxPartyDelta(txData);
+              if (delta !== 0) {
+                transaction.update(partySnap.ref, {
+                  pendingBalance: (Number(partySnap.data().pendingBalance) || 0) - delta,
+                });
+              }
             }
             transaction.delete(txSnap.ref);
           }
         }
 
-        if (txDetails.length === 0 && creditOnlyPartySnap && creditOnlyPartySnap.exists() && creditOnlyAmount > 0) {
+        if (creditOnlyPartySnap && creditOnlyPartySnap.exists() && creditOnlyAmount > 0) {
           transaction.update(creditOnlyPartySnap.ref, {
             pendingBalance: (Number(creditOnlyPartySnap.data().pendingBalance) || 0) - creditOnlyAmount,
           });
@@ -1023,6 +1099,8 @@ export default function LivestockBatches() {
       }
 
       const hasLinkedTx = oldTxSnaps.some((s) => s.exists());
+      const shouldSyncLedger =
+        hasLinkedTx || (log.eventType === 'SALE' && Boolean(edited.syncToLedger));
       const accIdsToRead = new Set<string>();
       const partyIdsToRead = new Set<string>();
 
@@ -1030,19 +1108,22 @@ export default function LivestockBatches() {
         if (!s.exists()) continue;
         const d = s.data() as Transaction;
         if (d.accountId && d.paymentMethod !== 'CREDIT') accIdsToRead.add(d.accountId);
-        if (d.partyId && d.partyBalanceEffect === 'ADD_DUE') partyIdsToRead.add(d.partyId);
+        if (d.partyId && getTxPartyDelta(d) !== 0) partyIdsToRead.add(d.partyId);
       }
 
-      const oldCreditOnlyPartyId = (log as any).creditOnlyPartyId as string | undefined;
-      const oldCreditOnlyAmount =
-        Number((log as any).creditOnlyAmount) ||
-        (log.remainingAmount && log.remainingAmount > 0
-          ? Number(log.remainingAmount)
-          : Number(log.amount) || 0);
+      const oldCreditOnlyPartyId = ((log as any).creditOnlyPartyId as string | undefined) || '';
+      const rawOldCreditOnlyAmount = (log as any).creditOnlyAmount;
+      const oldCreditOnlyAmount = !oldCreditOnlyPartyId
+        ? 0
+        : rawOldCreditOnlyAmount !== undefined
+        ? Math.max(0, Number(rawOldCreditOnlyAmount) || 0)
+        : log.remainingAmount && log.remainingAmount > 0
+        ? Number(log.remainingAmount) || 0
+        : Number(log.amount) || 0;
       if (oldCreditOnlyPartyId) partyIdsToRead.add(oldCreditOnlyPartyId);
 
       const needNewPaidTx =
-        hasLinkedTx &&
+        shouldSyncLedger &&
         ((log.eventType === 'SALE' && newReceived > 0) ||
           ((log.eventType === 'ADDITION' || log.eventType === 'INITIAL') && newAmount > 0));
 
@@ -1061,7 +1142,7 @@ export default function LivestockBatches() {
         }
       }
 
-      if (edited.partyId && ((hasLinkedTx && log.eventType === 'SALE' && newRemaining > 0) || oldCreditOnlyPartyId)) {
+      if (edited.partyId && ((shouldSyncLedger && log.eventType === 'SALE' && newRemaining > 0) || oldCreditOnlyPartyId)) {
         partyIdsToRead.add(edited.partyId);
       }
 
@@ -1090,14 +1171,23 @@ export default function LivestockBatches() {
 
       // WRITES PHASE
       const oldAmt = Number(log.amount) || 0;
+      const oldReceived =
+        log.eventType === 'SALE'
+          ? log.receivedAmount !== undefined
+            ? Math.max(0, Number(log.receivedAmount) || 0)
+            : log.remainingAmount !== undefined
+            ? Math.max(0, oldAmt - (Number(log.remainingAmount) || 0))
+            : oldAmt
+          : oldAmt;
       const amtDelta = newAmount - oldAmt;
+      const receivedDelta = newReceived - oldReceived;
       const batchUpdates: Record<string, any> = {};
 
       if (log.eventType === 'MORTALITY') {
         batchUpdates.deadCount = Math.max(0, (Number(currentBatch.deadCount) || 0) + qtyDelta);
       } else if (log.eventType === 'SALE') {
         batchUpdates.soldCount = Math.max(0, (Number(currentBatch.soldCount) || 0) + qtyDelta);
-        batchUpdates.totalIncome = Math.max(0, (Number(currentBatch.totalIncome) || 0) + amtDelta);
+        batchUpdates.totalIncome = Math.max(0, (Number(currentBatch.totalIncome) || 0) + receivedDelta);
       } else if (log.eventType === 'ADDITION') {
         batchUpdates.addedCount = Math.max(0, (Number(currentBatch.addedCount) || 0) + qtyDelta);
         batchUpdates.totalExpense = Math.max(0, (Number(currentBatch.totalExpense) || 0) + amtDelta);
@@ -1125,7 +1215,18 @@ export default function LivestockBatches() {
       let nextCreditOnlyPartyId = oldCreditOnlyPartyId || '';
       let nextCreditOnlyAmount = oldCreditOnlyAmount;
 
-      if (hasLinkedTx) {
+      if (shouldSyncLedger) {
+        // Revert any previous creditOnly due before creating fresh ledger transactions
+        if (oldCreditOnlyPartyId && oldCreditOnlyAmount > 0) {
+          const oldEntry = partyMap.get(oldCreditOnlyPartyId);
+          if (oldEntry) {
+            oldEntry.pending -= oldCreditOnlyAmount;
+            oldEntry.dirty = true;
+          }
+          nextCreditOnlyPartyId = '';
+          nextCreditOnlyAmount = 0;
+        }
+
         for (const s of oldTxSnaps) {
           if (!s.exists()) continue;
           const txData = s.data() as Transaction;
@@ -1138,11 +1239,14 @@ export default function LivestockBatches() {
               entry.dirty = true;
             }
           }
-          if (txData.partyId && txData.partyBalanceEffect === 'ADD_DUE') {
-            const pEntry = partyMap.get(txData.partyId);
-            if (pEntry) {
-              pEntry.pending -= txAmt;
-              pEntry.dirty = true;
+          if (txData.partyId) {
+            const delta = getTxPartyDelta(txData);
+            if (delta !== 0) {
+              const pEntry = partyMap.get(txData.partyId);
+              if (pEntry) {
+                pEntry.pending -= delta;
+                pEntry.dirty = true;
+              }
             }
           }
           transaction.delete(s.ref);
@@ -1342,13 +1446,16 @@ export default function LivestockBatches() {
               remainingAmount: newRemaining,
             }
           : {}),
-        ...(hasLinkedTx
+        ...(shouldSyncLedger
           ? {
               transactionId: nextTxId,
               creditTransactionId: nextCreditTxId,
+              ...(oldCreditOnlyPartyId
+                ? { creditOnlyPartyId: '', creditOnlyAmount: 0 }
+                : {}),
             }
           : {}),
-        ...(!hasLinkedTx && oldCreditOnlyPartyId
+        ...(!shouldSyncLedger && oldCreditOnlyPartyId
           ? {
               creditOnlyPartyId: nextCreditOnlyPartyId,
               creditOnlyAmount: nextCreditOnlyAmount,
@@ -1356,6 +1463,261 @@ export default function LivestockBatches() {
           : {}),
       });
     });
+  };
+
+  // Atomically sync an existing unlinked SALE log into Transactions, Account balance & Buyer Khata
+  const handleSyncSaleLog = async (
+    log: LivestockLog,
+    paymentMethod: 'CASH' | 'BANK' | 'WALLET',
+    accountId: string
+  ) => {
+    if (!farmId || log.eventType !== 'SALE') return;
+
+    await runTransaction(db, async (transaction) => {
+      const logRef = doc(db, 'livestockLogs', log.id);
+      const logSnap = await transaction.get(logRef);
+      if (!logSnap.exists()) throw new Error('Sale log not found');
+      const liveLog = logSnap.data() as LivestockLog & {
+        creditOnlyPartyId?: string;
+        creditOnlyAmount?: number;
+      };
+
+      const existingPaidRef = liveLog.transactionId
+        ? doc(db, 'transactions', liveLog.transactionId)
+        : null;
+      const existingCreditRef = liveLog.creditTransactionId
+        ? doc(db, 'transactions', liveLog.creditTransactionId)
+        : null;
+      const existingPaidSnap = existingPaidRef ? await transaction.get(existingPaidRef) : null;
+      const existingCreditSnap = existingCreditRef ? await transaction.get(existingCreditRef) : null;
+
+      if (existingPaidSnap?.exists() || existingCreditSnap?.exists()) {
+        return; // Already synced — idempotent guard
+      }
+
+      const batchRef = doc(db, 'batches', liveLog.batchId);
+      const batchSnap = await transaction.get(batchRef);
+      const batchData = batchSnap.exists() ? (batchSnap.data() as Batch) : null;
+      const spLabel = getSpeciesMeta(SPECIES_LIST, batchData?.species || liveLog.species).labelEn;
+
+      const totalAmt = Math.max(0, Number(liveLog.amount) || 0);
+      if (totalAmt <= 0) return;
+
+      const receivedAmt =
+        liveLog.receivedAmount !== undefined
+          ? Math.max(0, Math.min(totalAmt, Number(liveLog.receivedAmount) || 0))
+          : liveLog.remainingAmount !== undefined
+          ? Math.max(0, totalAmt - (Number(liveLog.remainingAmount) || 0))
+          : totalAmt;
+      const remainingAmt = Math.max(0, totalAmt - receivedAmt);
+
+      const resolvedBuyer = liveLog.partyId
+        ? parties.find((p) => p.id === liveLog.partyId)
+        : undefined;
+      const buyerName = resolvedBuyer?.name || liveLog.partyName || '';
+      const partyTag = buyerName ? ` (${buyerName})` : '';
+
+      // Duplicate guard: if an unclaimed matching INCOME transaction already exists, link it instead of creating a duplicate
+      const alreadyClaimedTxIds = new Set<string>();
+      logs.forEach((l) => {
+        if (l.id === log.id) return;
+        if (l.transactionId) alreadyClaimedTxIds.add(l.transactionId);
+        if (l.creditTransactionId) alreadyClaimedTxIds.add(l.creditTransactionId);
+      });
+      const existingMatch = findMatchingTransactionForSaleLog(
+        { id: log.id, ...liveLog },
+        transactions,
+        alreadyClaimedTxIds,
+        buyerName
+      );
+      if (existingMatch) {
+        const matchRef = doc(db, 'transactions', existingMatch.id);
+        const matchSnap = await transaction.get(matchRef);
+        if (matchSnap.exists()) {
+          if (!matchSnap.data().batchId && liveLog.batchId) {
+            transaction.update(matchRef, { batchId: liveLog.batchId });
+          }
+          transaction.update(logRef, {
+            transactionId: existingMatch.id,
+            receivedAmount: receivedAmt,
+            remainingAmount: remainingAmt,
+            creditOnlyPartyId: '',
+            creditOnlyAmount: 0,
+          });
+          return;
+        }
+      }
+
+      let accRef: any = null;
+      let accSnap: any = null;
+      let resolvedAccId = '';
+      if (receivedAmt > 0) {
+        const activeList = accounts.filter((a) => a.status !== 'INACTIVE');
+        const match =
+          (accountId ? activeList.find((a) => a.id === accountId) : null) ||
+          activeList.find((a) => a.type === paymentMethod) ||
+          accounts.find((a) => a.type === paymentMethod);
+        if (match) {
+          resolvedAccId = match.id;
+          accRef = doc(db, 'bankAccounts', match.id);
+          accSnap = await transaction.get(accRef);
+        }
+      }
+
+      const oldCreditOnlyPartyId = liveLog.creditOnlyPartyId || '';
+      const rawOldCreditOnlyAmount = liveLog.creditOnlyAmount;
+      const oldCreditOnlyAmount = !oldCreditOnlyPartyId
+        ? 0
+        : rawOldCreditOnlyAmount !== undefined
+        ? Math.max(0, Number(rawOldCreditOnlyAmount) || 0)
+        : liveLog.remainingAmount && liveLog.remainingAmount > 0
+        ? Number(liveLog.remainingAmount) || 0
+        : Number(liveLog.amount) || 0;
+      const needPartyDueAdd = remainingAmt > 0 && Boolean(liveLog.partyId);
+
+      const syncPartyIds = new Set<string>();
+      if (needPartyDueAdd && liveLog.partyId) syncPartyIds.add(liveLog.partyId);
+      if (oldCreditOnlyPartyId && oldCreditOnlyAmount > 0) syncPartyIds.add(oldCreditOnlyPartyId);
+
+      const syncPartyMap = new Map<string, { ref: any; pending: number; data: any }>();
+      for (const pid of syncPartyIds) {
+        const ref = doc(db, 'parties', pid);
+        const snap = await transaction.get(ref);
+        if (snap.exists()) {
+          syncPartyMap.set(pid, {
+            ref,
+            pending: Number(snap.data().pendingBalance) || 0,
+            data: snap.data(),
+          });
+        }
+      }
+
+      // WRITES
+      let txId = '';
+      let creditTxId = '';
+
+      if (receivedAmt > 0) {
+        const paidTxRef = doc(collection(db, 'transactions'));
+        txId = paidTxRef.id;
+
+        if (!resolvedAccId) {
+          accRef = doc(collection(db, 'bankAccounts'));
+          transaction.set(accRef, {
+            farmId,
+            name:
+              paymentMethod === 'CASH'
+                ? 'Cash'
+                : paymentMethod === 'BANK'
+                ? 'Bank'
+                : 'Wallet',
+            type: paymentMethod,
+            accountNumber: '',
+            bankName: '',
+            initialBalance: 0,
+            currentBalance: receivedAmt,
+            status: 'ACTIVE',
+            createdAt: Date.now(),
+          });
+          resolvedAccId = accRef.id;
+        } else if (accSnap && accSnap.exists()) {
+          transaction.update(accRef, {
+            currentBalance: (Number(accSnap.data().currentBalance) || 0) + receivedAmt,
+          });
+        }
+
+        transaction.set(paidTxRef, {
+          farmId,
+          type: 'INCOME',
+          amount: receivedAmt,
+          category: 'Livestock Sale',
+          subCategory: spLabel,
+          partyId: liveLog.partyId || '',
+          batchId: liveLog.batchId,
+          accountId: resolvedAccId,
+          paymentMethod,
+          partyBalanceEffect: 'NONE',
+          dateBS: liveLog.dateBS,
+          notes: `Sale${partyTag}: ${liveLog.batchName} (${liveLog.quantity} pcs)${
+            remainingAmt > 0 ? ` [Paid: Rs. ${receivedAmt}, Due: Rs. ${remainingAmt}]` : ''
+          }${liveLog.notes ? ` - ${liveLog.notes}` : ''}`,
+          createdAt: liveLog.createdAt || Date.now(),
+          createdBy: 'user',
+        });
+      }
+
+      // Revert any previously stored creditOnly due (even when remainingAmt === 0 or buyer changed)
+      const dirtyPartyIds = new Set<string>();
+      if (oldCreditOnlyPartyId && oldCreditOnlyAmount > 0) {
+        const oldEntry = syncPartyMap.get(oldCreditOnlyPartyId);
+        if (oldEntry) {
+          oldEntry.pending -= oldCreditOnlyAmount;
+          dirtyPartyIds.add(oldCreditOnlyPartyId);
+        }
+      }
+
+      if (needPartyDueAdd && liveLog.partyId) {
+        const targetEntry = syncPartyMap.get(liveLog.partyId);
+        if (targetEntry) {
+          targetEntry.pending += remainingAmt;
+          dirtyPartyIds.add(liveLog.partyId);
+        }
+
+        const creditTxRef = doc(collection(db, 'transactions'));
+        if (!txId) txId = creditTxRef.id;
+        else creditTxId = creditTxRef.id;
+
+        transaction.set(creditTxRef, {
+          farmId,
+          type: 'INCOME',
+          amount: remainingAmt,
+          category: 'Livestock Sale',
+          subCategory: spLabel,
+          partyId: liveLog.partyId,
+          batchId: liveLog.batchId,
+          accountId: null,
+          paymentMethod: 'CREDIT',
+          partyBalanceEffect: 'ADD_DUE',
+          dateBS: liveLog.dateBS,
+          notes: `Sale (Credit Due)${partyTag}: ${liveLog.batchName} (${liveLog.quantity} pcs)${
+            liveLog.notes ? ` - ${liveLog.notes}` : ''
+          }`,
+          createdAt: (liveLog.createdAt || Date.now()) + 1,
+          createdBy: 'user',
+        });
+      }
+
+      dirtyPartyIds.forEach((pid) => {
+        const entry = syncPartyMap.get(pid);
+        if (!entry) return;
+        const shouldEnrichCat =
+          needPartyDueAdd && pid === liveLog.partyId && !entry.data.balanceCategory;
+        transaction.update(entry.ref, {
+          pendingBalance: entry.pending,
+          ...(shouldEnrichCat
+            ? { balanceCategory: 'Livestock Sale', balanceSubCategory: spLabel }
+            : {}),
+        });
+      });
+
+      transaction.update(logRef, {
+        receivedAmount: receivedAmt,
+        remainingAmount: remainingAmt,
+        transactionId: txId,
+        creditTransactionId: creditTxId,
+        creditOnlyPartyId: '',
+        creditOnlyAmount: 0,
+      });
+    });
+  };
+
+  const handleSyncAllUnlinkedSales = async (
+    logsToSync: LivestockLog[],
+    paymentMethod: 'CASH' | 'BANK' | 'WALLET',
+    accountId: string
+  ) => {
+    for (const log of logsToSync) {
+      await handleSyncSaleLog(log, paymentMethod, accountId);
+    }
   };
 
   const handleToggleStatus = async (b: Batch) => {
@@ -1624,6 +1986,8 @@ export default function LivestockBatches() {
         onToggleStatus={handleToggleStatus}
         onRevertLog={handleRevertLog}
         onSaveEditLog={handleSaveEditLog}
+        onSyncSaleLog={handleSyncSaleLog}
+        onSyncAllUnlinkedSales={handleSyncAllUnlinkedSales}
         deleteTargetBatch={deleteTargetBatch}
         setDeleteTargetBatch={setDeleteTargetBatch}
         isDeletingBatch={isDeletingBatch}
@@ -1631,6 +1995,9 @@ export default function LivestockBatches() {
         getSpeciesLabel={getSpeciesLabel}
         getSupplierDisplay={getSupplierDisplay}
         getBatchFinancials={computeBatchFinancials}
+        allTransactions={transactions}
+        effectiveSalePayments={saleReconciliation.byLogId}
+        autoMatchedTxIds={saleReconciliation.matchedDirectTxIdByLogId}
         formatDate={formatDate}
         formatCurrency={formatCurrency}
         language={language}
